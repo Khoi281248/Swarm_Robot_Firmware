@@ -21,7 +21,7 @@ class SwarmSimulation:
         theta_i = np.pi/2
         for i in range(n_bots):
             self.robots.append([x_i + ground_size*0.05*i, y_i, theta_i])
-        self.robots = np.asarray(self.robots).T
+        self.robots = np.asarray(self.robots)
 
     def update(self):
         self.t_ref += self.dt
@@ -43,7 +43,7 @@ class SwarmSimulation:
             self.update()
             
             # Extract positions and orientations
-            x, y, theta = self.robots
+            x, y, theta = self.robots.T
             u = np.cos(theta)
             v = np.sin(theta)
             theta = np.degrees(theta)
