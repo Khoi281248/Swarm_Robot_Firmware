@@ -29,7 +29,7 @@ class SwarmSimulation:
     
     def sim(self, fig, ax):
         # Scatter plot for robot positions and quiver for orientations (theta)
-        scat = ax.scatter([], [], s=50, c='black', label='Robots')
+        scat = ax.scatter([], [], s=300, c='black', label='Robots')
         quiver = ax.quiver(
                 np.empty(self.n_bots), np.empty(self.n_bots), 
                 np.empty(self.n_bots), np.empty(self.n_bots), 
