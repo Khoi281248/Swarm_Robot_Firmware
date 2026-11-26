@@ -3,13 +3,16 @@ import matplotlib.pyplot as plt
 from setup import SwarmSimulation
 from potential_field import potential_field
 
-class Formation(SwarmSimulation):
+eps = 1e-9
 
+class Formation(SwarmSimulation):
+    
     def update(self):
         self.t_ref += self.dt
         p_d = potential_field(self.robots, self.conf)
         self.robots[:, :-1] += p_d * self.dt
-        self.robots[:, -1] = np.atan2(p_d[:, 1], p_d[:,0])
+        the = np.atan2(p_d[:, 1], p_d[:,0])
+        self.robots[:, -1] = np.where(np.linalg.norm(p_d, axis=1) < eps, self.conf[:,-1], the)
 
     def get_targ_config(self, conf: np.ndarray):
         self.conf = conf
@@ -24,9 +27,11 @@ if __name__ == "__main__":
     th = np.arange(0, 2*np.pi, 2*np.pi/robot_num)
     x = cx + R * np.cos(th)
     y = cy + R * np.sin(th)
+    dx = x - cx
+    dy = y - cy
+    theta = np.arctan2(dy, dx) + np.pi / 2
 
-    #theta = np.zeros(robot_num)
-    end = np.array([x, y, th])
+    end = np.array([x, y, theta])
     sim = Formation(n_bots=robot_num, ground_size=GROUND_SIZE)
     sim.get_targ_config(end.T)
     fig, ax = plt.subplots(figsize=(6, 6))
