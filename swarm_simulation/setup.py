@@ -57,7 +57,7 @@ class SwarmSimulation:
             
             return scat, quiver
         
-        ani = animation.FuncAnimation(fig, animate, init_func=init, frames=1000, interval=100, blit=False)
+        ani = animation.FuncAnimation(fig, animate, init_func=init, frames=1000, interval=10, blit=False)
         
         ax.legend(loc='upper right')
         plt.show()

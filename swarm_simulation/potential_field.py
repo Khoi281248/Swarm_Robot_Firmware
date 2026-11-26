@@ -1,7 +1,7 @@
 import numpy as np
 
 d_0 = 0.01      # 1cm
-k_a = 30      # tunning value k_alpha
+k_a = 15      # tunning value k_alpha
 def attr_f(p: np.ndarray, p_g: np.ndarray):
     d = np.linalg.norm(p - p_g)
     if d <= d_0:
