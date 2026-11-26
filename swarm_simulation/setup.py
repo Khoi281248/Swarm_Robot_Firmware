@@ -3,7 +3,7 @@ import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
-print("Numpy version that being used in this project: 2.5.2")
+print("Numpy version that being used in this project: 2.5.4")
 print("This machine's numpy version:", np.__version__)
 
 
@@ -16,11 +16,11 @@ class SwarmSimulation:
 
         # Initialize robots along the line
         self.robots = []
-        x_i = ground_size / 10
-        y_i = ground_size / 10
+        x_i = ground_size / (self.n_bots + 1)
+        y_i = ground_size / self.n_bots
         theta_i = np.pi/2
         for i in range(n_bots):
-            self.robots.append([x_i + ground_size*0.05*i, y_i, theta_i])
+            self.robots.append([x_i + ground_size*i/(self.n_bots+1), y_i, theta_i])
         self.robots = np.asarray(self.robots)
 
     def update(self):
