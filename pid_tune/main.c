@@ -4,6 +4,16 @@
  * duty and log both encoders, for motor model identification and PID tuning.
  * Bare metal, no RTOS. TIM1 gives the exact sampling period.
  *
+ * BASE_DUTY = 0 : step from rest, 0 -> DUTY_PERCENT at t = 0.
+ * BASE_DUTY > 0 : step while running. The motors are kicked at KICK_DUTY to
+ * break static friction, settle at BASE_DUTY, then logging starts and the
+ * duty steps BASE_DUTY -> DUTY_PERCENT at t = PRE_MS.
+ *
+ * CLOSED_LOOP = 1 or 2 : closed-loop speed test with the digital PID of the
+ * report (tune_pid.py), 1 = fixed design-point gains, 2 = gains scheduled on
+ * max(setpoint, measured speed) (sim_schedule.py).  The motors are kicked,
+ * held at 9 rad/s, then the setpoint follows PROFILE while logging.
+ *
  * !!! Motors start by themselves START_DELAY_MS after every reset.
  * !!! Keep the wheels off the ground.
  */
@@ -14,13 +24,87 @@
 #ifndef DUTY_PERCENT
 #define DUTY_PERCENT    100
 #endif
+#ifndef BASE_DUTY
+#define BASE_DUTY       0
+#endif
 #define START_DELAY_MS  3000
+#define KICK_DUTY       80      /* above the 57-59 % breakaway duty */
+#define KICK_MS         300
+#define SETTLE_MS       2000    /* > 5 tau at low duty */
+#define PRE_MS          ((BASE_DUTY) > 0 ? 500 : 0)   /* logged before the step */
+#ifndef CLOSED_LOOP
+#define CLOSED_LOOP     0
+#endif
+#if CLOSED_LOOP
+#define SAMPLE_MS       10      /* = PID period T */
+#else
 #define SAMPLE_MS       5
+#endif
 #define TEST_MS         5000
 #define LOG_SAMPLES     (TEST_MS / SAMPLE_MS + 1)   /* t = 0 ... TEST_MS */
 
 /* columns: time [ms] | encoder 1 (TIM2) [counts] | encoder 2 (TIM4) [counts] */
 float g_log[LOG_SAMPLES][3];
+
+#if CLOSED_LOOP
+/* duty applied to motor 1 and 2 during each logged period, 0..1 */
+float g_duty[LOG_SAMPLES][2];
+
+#define COUNTS_PER_REV  1400.0f                 /* 7 PPR x4, 1:50 gearbox */
+#define TO_RAD_S        (6.2831853f / COUNTS_PER_REV / (SAMPLE_MS / 1000.0f))
+#define HOLD_RAD_S      9.0f                    /* setpoint before logging */
+
+/* setpoint [rad/s] from t [ms] while logging */
+static float profile(uint32_t t_ms)
+{
+	if (t_ms < 500)  return 9.0f;
+	if (t_ms < 1500) return 13.0f;
+	if (t_ms < 2500) return 20.0f;
+	if (t_ms < 3500) return 28.0f;
+	return 9.0f;
+}
+
+/* u(k) = u(k-1) + b0 e(k) + b1 e(k-1) + b2 e(k-2), duty per rad/s.
+ * Pole placement, double pole at tc = 50 ms (tune_pid.py, sim_schedule.py). */
+typedef struct { float bound, b0, b1, b2; } gains_t;
+static const gains_t GAINS[] = {
+	{ 14.0f, 0.21867f, -0.21325f, 0.01415f },   /* plant 50->65 %, design point */
+	{ 22.0f, 0.03764f, -0.03510f, 0.00193f },   /* plant 65->80 % */
+	{ 1e9f,  0.00537f, -0.00352f, 0.00007f },   /* plant 85->100 % */
+};
+
+typedef struct { float u, u_applied, e1, e2; } pid_t_;
+static pid_t_ s_pid[2];
+static volatile uint32_t s_logging;
+static uint32_t s_tick;
+
+static const gains_t *gains_for(float sp, float w)
+{
+#if CLOSED_LOOP == 2
+	float v = (sp > w) ? sp : w;
+	const gains_t *g = GAINS;
+	while (v >= g->bound)
+		g++;
+	return g;
+#else
+	(void)sp; (void)w;
+	return &GAINS[0];
+#endif
+}
+
+static float pid_step(pid_t_ *p, float sp, float w)
+{
+	const gains_t *g = gains_for(sp, w);
+	float e = sp - w;
+	float u = p->u + g->b0 * e + g->b1 * p->e1 + g->b2 * p->e2;
+
+	u = (u > 1.0f) ? 1.0f : (u < 0.0f) ? 0.0f : u;   /* clamp = anti-windup */
+	p->e2 = p->e1;
+	p->e1 = e;
+	p->u = u;
+	return u;
+}
+#endif
 
 volatile uint32_t g_log_count;      /* rows written */
 volatile uint32_t g_fault_samples;  /* samples where DRV8833 nFAULT was low */
@@ -32,6 +116,7 @@ static uint16_t s_last1, s_last2;
 static int32_t  s_pos1, s_pos2;
 
 static void SystemClock_Config(void);
+static void motors_set_duty(float d1, float d2) __attribute__((unused));
 static void board_gpio_init(void);
 static void sample_timer_init(void);
 
@@ -78,15 +163,43 @@ int main(void)
 	}
 	HAL_GPIO_WritePin(LED_STM_GPIO_Port, LED_STM_Pin, GPIO_PIN_RESET);  /* on */
 
+#if CLOSED_LOOP
+	/* kick, then the PID holds HOLD_RAD_S before logging starts */
+	motors_set(KICK_DUTY);
+	HAL_Delay(KICK_MS);
+	s_pid[0].u = s_pid[1].u = KICK_DUTY / 100.0f;
+	s_pid[0].u_applied = s_pid[1].u_applied = KICK_DUTY / 100.0f;
+	s_last1 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim2);
+	s_last2 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
+	__HAL_TIM_SET_COUNTER(&htim1, 0);
+	HAL_TIM_Base_Start_IT(&htim1);
+	HAL_Delay(SETTLE_MS);
+	__disable_irq();
+	s_pos1 = s_pos2 = 0;
+	s_tick = 0;
+	g_log_count = 1;
+	s_logging = 1;
+	__enable_irq();
+	uint32_t start = HAL_GetTick();
+#else
+	if (BASE_DUTY > 0) {
+		motors_set(KICK_DUTY);
+		HAL_Delay(KICK_MS);
+		motors_set(BASE_DUTY);
+		HAL_Delay(SETTLE_MS);
+	}
+
 	/* row 0 is the state at the instant the step is applied */
 	s_last1 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim2);
 	s_last2 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
 	g_log_count = 1;
 
 	uint32_t start = HAL_GetTick();
-	motors_set(DUTY_PERCENT);
+	if (PRE_MS == 0)
+		motors_set(DUTY_PERCENT);
 	__HAL_TIM_SET_COUNTER(&htim1, 0);
 	HAL_TIM_Base_Start_IT(&htim1);
+#endif
 
 	while (g_log_count < LOG_SAMPLES)
 		__NOP();    /* no WFI, keeps SWD attach simple */
@@ -111,12 +224,34 @@ void TIM1_UP_IRQHandler(void)
 	uint16_t c1 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim2);
 	uint16_t c2 = (uint16_t)__HAL_TIM_GET_COUNTER(&htim4);
 	/* signed 16 bit difference handles counter wrap around */
-	s_pos1 += (int16_t)(c1 - s_last1);
-	s_pos2 += (int16_t)(c2 - s_last2);
+	int16_t d1 = (int16_t)(c1 - s_last1);
+	int16_t d2 = (int16_t)(c2 - s_last2);
+	s_pos1 += d1;
+	s_pos2 += d2;
 	s_last1 = c1;
 	s_last2 = c2;
 
+#if CLOSED_LOOP
+	/* z^-1: apply the output computed in the previous period, then compute */
+	motors_set_duty(s_pid[0].u, s_pid[1].u);
+	float sp = s_logging ? profile(s_tick * SAMPLE_MS) : HOLD_RAD_S;
+	if (s_logging) {
+		g_duty[n - 1][0] = s_pid[0].u_applied;   /* duty during the past period */
+		g_duty[n - 1][1] = s_pid[1].u_applied;
+		s_tick++;
+	}
+	s_pid[0].u_applied = s_pid[0].u;
+	s_pid[1].u_applied = s_pid[1].u;
+	pid_step(&s_pid[0], sp, d1 * TO_RAD_S);
+	pid_step(&s_pid[1], sp, d2 * TO_RAD_S);
+	if (!s_logging)
+		return;
+	g_log[n][0] = (float)(s_tick * SAMPLE_MS);
+#endif
+
+#if !CLOSED_LOOP
 	g_log[n][0] = (float)(n * SAMPLE_MS);
+#endif
 	g_log[n][1] = (float)s_pos1;
 	g_log[n][2] = (float)s_pos2;
 
@@ -124,11 +259,23 @@ void TIM1_UP_IRQHandler(void)
 		g_fault_samples++;
 
 	g_log_count = ++n;
+	if (PRE_MS > 0 && n == PRE_MS / SAMPLE_MS + 1)
+		motors_set(DUTY_PERCENT);   /* row n - 1 is the last one before the step */
 	if (n >= LOG_SAMPLES) {
 		/* stop here so the motors stop even if main is stuck */
 		motors_set(0);
 		HAL_TIM_Base_Stop_IT(&htim1);
 	}
+}
+
+static void motors_set_duty(float d1, float d2)
+{
+	uint32_t top = __HAL_TIM_GET_AUTORELOAD(&htim3) + 1;
+
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, (uint32_t)(d1 * top));
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, (uint32_t)(d2 * top));
 }
 
 static void sample_timer_init(void)

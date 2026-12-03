@@ -224,6 +224,8 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
 Code test hiện dùng **fast decay**: một chân PWM, chân kia bằng 0. Slow decay cho tốc độ tuyến tính hơn theo duty, nên cân nhắc khi chỉnh PID.
 
+> **Đo thực tế (2026-12-03, `../pid_tune`, bánh không chạm đất):** ở fast decay, thời hằng động cơ phụ thuộc mạnh vào duty: khoảng 300 ms ở 40–55 %, 214 ms ở 50–65 %, 87 ms ở 65–80 %, 30 ms ở 85–100 %. Bước giảm duty chậm hơn bước tăng (khoảng 340 ms so với 214 ms ở cùng vùng), có thể do lúc tắt xung động cơ chạy trớn. Động cơ cần 57–59 % duty để khởi động từ đứng yên, khi đã quay thì chạy tới khoảng 33 %. Một bộ PID cố định đủ nhanh ở 60 % sẽ dao động ở vùng duty cao, nên cần chia bộ tham số theo vận tốc (xem `../pid_tune/README.md`). Slow decay chưa được đo thử.
+
 Code phải gọi `HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_x)` cho cả 4 kênh thì mới có xung. CubeMX chỉ khởi tạo, không tự start.
 
 ---
