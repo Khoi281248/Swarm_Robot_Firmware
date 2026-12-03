@@ -1,5 +1,5 @@
 /**
- * @file    : stable_tracking.c
+ * @file    : tracking.c
  * @brief   : implementation of Kanayama et al. stable tracking controller.
  * And Pose stabilization controller.
  * Gains was tunned and shown in the report.
@@ -11,6 +11,7 @@
 #include <math.h>
 #include "app_tasks.h"
 #include "hardware_protocol.h"
+#include "robot_state.h"
 
 /* Stable tracking gains */
 const static float kx = 2.0f; 
@@ -20,11 +21,8 @@ const static float kt = 20.0f;
 const static float kr = 2.0f; 
 const static float ka = 4.0f;
 
-static float xe, ye,thetae;
-extern volatile float xr, yr, thetar, vr, omegar;	// command value from ESP32, and Interpolator
-extern volatile float xc, yc, thetac, vc, omegac;	// current value
-extern volatile uint8_t command;
-extern xSemaphoreHandle posture_mutex, velocity_mutex, ref_pos_mutex;
+/* error posture, kept global for debugging (read with gdb) */
+volatile float xe, ye, thetae;
 
 static inline void stable_tracking_loop(float *_vc, float *_omegac,
 	const float _xc, const float _xr, const float _yc, const float _yr, 
@@ -42,8 +40,9 @@ void tracking_loop(void);
 
 void tracking_task_start(unsigned portBASE_TYPE prior)
 {
-	xTaskCreate((TaskFunction_t)tracking_loop, "stable_tracking_control_loop", 
-			512, (void *) NULL, (UBaseType_t) prior, (TaskHandle_t *) NULL);
+	if (xTaskCreate((TaskFunction_t)tracking_loop, "tracking",
+			256, (void *) NULL, (UBaseType_t) prior, (TaskHandle_t *) NULL) != pdPASS)
+		Error_Handler();
 }
 
 void tracking_loop(void)
@@ -81,7 +80,7 @@ static inline void run_command(const uint8_t cmd,
 	const float _thetac, const float _thetar, 
 	const float _vr, const float _omegar)
 {
-	float _vc, _omegac;
+	float _vc = 0.0f, _omegac = 0.0f;	/* CMD_IDLE or unknown: stand still */
 	switch (cmd) {
 		case GO_TO_POINT_EXACT:
 			/* Interpolation will live in other task, which update the shared resoures */
@@ -93,14 +92,15 @@ static inline void run_command(const uint8_t cmd,
 			pose_stabilization_loop(&_vc, &_omegac, _xc, _xr, 
 					_yc, _yr, _thetac, _thetar);
 			break;
-
+		default:
+			break;
 	}
 
-	/* Update the command value */
-	if (xSemaphoreTake(velocity_mutex, portMAX_DELAY) == pdTRUE) {
-		vc 	= _vc;
-		omegac 	= _omegac;
-		xSemaphoreGive(velocity_mutex);
+	/* Update the velocity command for the motor speed control block */
+	if (xSemaphoreTake(cmd_mutex, portMAX_DELAY) == pdTRUE) {
+		v_cmd 	  = _vc;
+		omega_cmd = _omegac;
+		xSemaphoreGive(cmd_mutex);
 	}
 }
 
@@ -141,7 +141,7 @@ static inline void pose_stabilization_loop(float *_vc, float *_omegac,
 
 	/* Convert to Polar coordinate */
 	float re, phie, alphae;
-	re = sqrt(pow(xe, 2) + pow(ye, 2));
+	re = sqrtf(xe * xe + ye * ye);
 	phie = atan2f(ye, xe);
 	alphae = thetae - phie;
 	float ca, sa, sp;

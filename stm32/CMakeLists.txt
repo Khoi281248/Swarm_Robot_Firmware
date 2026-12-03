@@ -46,6 +46,10 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     ${CMAKE_SOURCE_DIR}/../shared/src/software_crc.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/circle_demo.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/encoder.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/imu.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/motor.c
     ${CMAKE_SOURCE_DIR}/Core/Src/pid.c
     ${CMAKE_SOURCE_DIR}/Core/Src/protocol_slave.c
     ${CMAKE_SOURCE_DIR}/Core/Src/tracking.c
@@ -58,9 +62,13 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/../shared/inc
 )
 
+# Stand-alone circle test of the tracking controller, no ESP32 protocol
+option(CIRCLE_DEMO "Drive a circle after reset instead of running the UART protocol" OFF)
+
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
+    $<$<BOOL:${CIRCLE_DEMO}>:CIRCLE_DEMO>
 )
 
 # Remove wrong libob.a library dependency when using cpp files

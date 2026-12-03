@@ -121,14 +121,33 @@ Cổng **J3** (SWD) nối với ST-Link:
 | `configUSE_NEWLIB_REENTRANT` | 1 (cần cho `snprintf` trong task) |
 | Timebase HAL | TIM1 |
 
-Kiến trúc task dự kiến:
+Kiến trúc task (nhánh `feature/circle_tracking`):
 
-| Task | Chu kỳ | Ưu tiên | Việc |
-|---|---|---|---|
-| `controlTask` | 10 ms | Cao nhất | Đọc encoder, PID, PWM, odometry |
-| `imuTask` | Theo ngắt IMU (100–200 Hz) | Cao | Đọc IMU, lọc Mahony, tính góc yaw |
-| `commTask` | Theo gói UART | Trung bình | Nhận lệnh, gửi trạng thái cho ESP32-C3 |
-| `monitorTask` | 500 ms | Thấp | Đo VBAT, kiểm tra nFAULT, nháy LED |
+| Task | File | Chu kỳ | Ưu tiên | Việc |
+|---|---|---|---|---|
+| `encoder` | `encoder.c` | 10 ms | 30 | Đọc encoder, vận tốc bánh (rad/s), odometry x, y |
+| `pid` | `pid.c` | 10 ms | 29 | PID vận tốc hai bánh (hệ số cố định, xem `robot_config.h`), PWM |
+| `imu` | `imu.c` | 5 ms | 28 | Đọc gyro z ICM-42670-P qua I2C2, hiệu chuẩn bias, tích phân góc yaw |
+| `tracking` | `tracking.c` | 10 ms | 27 | Bám quỹ đạo Kanayama / ổn định tư thế, ra `v_cmd`, `omega_cmd` |
+| `circle` | `circle_demo.c` | 10 ms | 26 | Chỉ khi build `CIRCLE_DEMO`: tạo quỹ đạo tròn |
+| `protocol` | `protocol_slave.c` | Theo gói UART | 25 | Nhận lệnh, gửi trạng thái cho ESP32-C3 (không chạy khi `CIRCLE_DEMO`) |
+
+Trong mỗi tick 10 ms: encoder → PID → tracking, nên mỗi task dùng dữ liệu mới của cùng chu kỳ. Dữ liệu dùng chung và mutex: xem `Core/Inc/robot_state.h`. Thông số robot (bán kính bánh, R_chassis, chiều động cơ, hệ số PID): `Core/Inc/robot_config.h`.
+
+### Chạy thử vòng tròn
+
+```bash
+cmake -S . -B build/Circle -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCIRCLE_DEMO=ON \
+      -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/gcc-arm-none-eabi.cmake
+cmake --build build/Circle      # nạp build/Circle/STM32_Swarm_Robot.elf qua ST-Link
+```
+
+Sau khi reset: LED nháy 5 s (**để robot đứng yên**, IMU đang hiệu chuẩn) → robot chạy 2 vòng tròn bán kính 0,3 m, ngược chiều kim đồng hồ, 0,15 m/s, LED sáng → dừng, LED tắt. Nếu sai số bám vượt 0,3 m hoặc 90° thì dừng ngay, LED nháy nhanh.
+
+**Kiểm tra trước lần chạy đầu trên sàn** (`robot_config.h`):
+1. `GYRO_Z_SIGN`: xoay robot ngược chiều kim đồng hồ bằng tay, `thetac` phải tăng.
+2. Hai động cơ lắp đối đầu nhau nên động cơ B chạy đảo chiều (`MOTOR_B_DIR = -1`). Nếu robot chạy lùi: đổi dấu cả `MOTOR_A_DIR` và `MOTOR_B_DIR`.
+3. Nếu robot quay vòng theo chiều kim đồng hồ (hoặc dừng ngay vì sai số góc): đổi `MOTOR_LEFT_IS_A`.
 
 Quy tắc:
 - Mỗi ngoại vi chỉ do một task dùng (I2C2 → `imuTask`, UART1 → `commTask`).
@@ -155,8 +174,9 @@ Quy tắc:
 - [x] Cấu hình CubeMX: clock, PWM, encoder, I2C, UART, ADC, EXTI, FreeRTOS
 - [x] Build được bằng CubeIDE và VS Code
 - [ ] Test phần cứng: LED, IMU `WHO_AM_I`, VBAT, encoder, động cơ
-- [ ] `controlTask`: PID tốc độ hai bánh
-- [ ] `imuTask`: đọc IMU, lọc Mahony
+- [x] PID tốc độ hai bánh (`pid.c`), đọc encoder và odometry (`encoder.c`)
+- [x] `imu`: đọc gyro z, hiệu chuẩn bias, góc yaw (chưa dùng lọc Mahony)
+- [ ] Chạy thử vòng tròn trên sàn (`CIRCLE_DEMO`)
 - [ ] `commTask`: giao thức UART với ESP32-C3
 - [ ] Nạp firmware STM32 qua ESP32-C3
 

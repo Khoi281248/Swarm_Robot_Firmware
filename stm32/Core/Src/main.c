@@ -33,6 +33,8 @@
 #include "queue.h"
 
 #include "app_tasks.h"
+#include "motor.h"
+#include "robot_state.h"
 
 /* USER CODE END Includes */
 
@@ -55,29 +57,20 @@
 
 /* USER CODE BEGIN PV */
 
-/* 
- * refernce posture is shared resources.
- * This resource is used by:
- * - Stable tracking receive vr and omegar.
- * - Pose stabilization receive vr and omegar.
- * - ESP32 update xr, yr, thetar, vr through Protocol.
- * - Interpolator both use and update the values.
- */
-xSemaphoreHandle ref_pos_mutex;
+/* Shared resources, see robot_state.h for who writes and reads what. */
+xSemaphoreHandle ref_pos_mutex;		/* reference: protocol / circle demo -> tracking */
 volatile float xr, yr, thetar, vr, omegar;
-volatile uint8_t command;
+volatile uint8_t command;		/* CMD_IDLE until a command arrives */
 
-/* 
- * Current posture is also shared resources. These value split into 2 case:
- * - ENCODER update vc and omegac.
- * - IMU task update xc, yc, and thetac.
- * - From omegac, we may update the thetac base on the value to compate with IMU
- * - PID, Stable tracking, Pose stabilization all use this value to compute error.
- */ 
-xSemaphoreHandle posture_mutex;
-xSemaphoreHandle velocity_mutex;
-volatile float xc, yc, thetac, vc, omegac;
-const float r_chassis = 0.084 / 2;
+xSemaphoreHandle posture_mutex;		/* pose: encoder (x, y), IMU (theta) */
+volatile float xc, yc, thetac;
+
+xSemaphoreHandle velocity_mutex;	/* measured velocity: encoder -> PID, protocol */
+volatile float vc, omegac;
+volatile float wheel_w_meas[2];
+
+xSemaphoreHandle cmd_mutex;		/* velocity command: tracking -> PID */
+volatile float v_cmd, omega_cmd;
 
 /* uart port */
 extern UART_HandleTypeDef huart1;
@@ -132,13 +125,26 @@ int main(void)
   MX_TIM4_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+	if (motor_init() != 0)
+		Error_Handler();
 	posture_mutex = xSemaphoreCreateMutex();
 	velocity_mutex = xSemaphoreCreateMutex();
 	ref_pos_mutex = xSemaphoreCreateMutex();
-	/* Task creation after shared resources have been initiated */
-	protocol_task_start(&huart1, tskIDLE_PRIORITY);
-	pid_loop_task_start(0);
-	tracking_task_start(1);
+	cmd_mutex = xSemaphoreCreateMutex();
+	if (!posture_mutex || !velocity_mutex || !ref_pos_mutex || !cmd_mutex)
+		Error_Handler();
+	/* Task creation after shared resources have been initiated.
+	 * All above the CubeMX default task (osPriorityNormal = 24). In every
+	 * 10 ms tick: encoder -> PID -> tracking, so each uses fresh data. */
+	encoder_task_start(30);
+	pid_loop_task_start(29);
+	imu_task_start(28);
+	tracking_task_start(27);
+#ifdef CIRCLE_DEMO
+	circle_demo_task_start(26);
+#else
+	protocol_task_start(&huart1, 25);
+#endif
 
   /* USER CODE END 2 */
 
@@ -243,6 +249,10 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  /* motors off: PWM compare registers to 0 if TIM3 is running */
+  if (__HAL_RCC_TIM3_IS_CLK_ENABLED()) {
+    TIM3->CCR1 = TIM3->CCR2 = TIM3->CCR3 = TIM3->CCR4 = 0;
+  }
   while (1)
   {
   }
