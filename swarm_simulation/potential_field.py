@@ -10,8 +10,8 @@ def attr_f(p: np.ndarray, p_g: np.ndarray):
         p_n = - 2 * k_a * (d_0 / d) * (p - p_g)
     return p_n
 
-rho_0 = 0.10    # 5cm
-k_r = 1e-4
+rho_0 = 0.13    # 13cm, must be larger than the safe distance
+k_r = 3e-3
 def rep_f(p_f: np.ndarray, index: int):
     p = p_f[index].reshape(1, -1)
     p_co = np.concatenate((p_f[:index], p_f[index+1:]))

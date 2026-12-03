@@ -1,7 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from setup import SwarmSimulation
-from potential_field import potential_field
+from formation import Formation as ShapeFormation
 
 GROUND_SIZE = 1.0
 unit_v = 0.2
@@ -10,6 +9,7 @@ eps = 1e-9
 
 centre = cx = cy = 0.5
 R = 0.35
+T_FORM = 7.0        # time given to form the shape before moving [s]
 
 #def move(t: float):
 #    _r = 0.1
@@ -31,18 +31,15 @@ def move(pos: np.ndarray):
     return unit_v * np.array([st, -ct, omega]).T
 
 import sys
-class Formation(SwarmSimulation):
+class Formation(ShapeFormation):
     "using leader = 0 here to simplify simulation logic"
     def update(self):
-        self.t_ref += self.dt
         sys.stdout.write(f"\r\033[2KTime: {self.t_ref:.2f} s")
 
-        if self.t_ref < 5.0:
-            p_d = potential_field(self.robots, self.conf)
-            self.robots[:, :-1] += p_d * self.dt
-            the = np.atan2(p_d[:, 1], p_d[:,0])
-            self.robots[:, -1] = np.where(np.linalg.norm(p_d, axis=1) < eps, self.conf[:,-1], the)
+        if self.t_ref < T_FORM:
+            super().update()
         else:
+            self.t_ref += self.dt
             ref = self.move(self.robots)
             self.robots += ref * self.dt
 
@@ -53,9 +50,6 @@ class Formation(SwarmSimulation):
     def get_moving_function(self, func):
         self.move = func
 
-    def get_targ_config(self, conf: np.ndarray):
-        self.conf = conf
-
 if __name__ == "__main__":
     # --- Visualization Setup ---
     robot_num = 10
@@ -64,7 +58,8 @@ if __name__ == "__main__":
     y = cy + R * np.sin(th)
     dx = x - cx
     dy = y - cy
-    theta = np.arctan2(dy, dx) + np.pi / 2
+    #theta = np.arctan2(dy, dx) + np.pi / 2
+    theta = np.zeros(th.shape)
 
     end = np.array([x, y, theta])
 

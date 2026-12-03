@@ -10,3 +10,5 @@ Thumbs.db
 # machine wise debug config
 .gdbinit
 openocd.cfg
+
+.claude/

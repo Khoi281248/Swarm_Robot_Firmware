@@ -6,6 +6,12 @@ import matplotlib.animation as animation
 print("Numpy version that being used in this project: 2.5.4")
 print("This machine's numpy version:", np.__version__)
 
+# Robot footprint, see the mechanical design chapter
+ROBOT_RADIUS = 0.042            # half of the robot width, wheels included [m]
+SAFE_MARGIN = 0.016             # extra clearance [m]
+D_SAFE = 2 * ROBOT_RADIUS + SAFE_MARGIN     # min centre-to-centre distance [m]
+V_MAX = 0.2                     # design speed limit [m/s]
+
 
 class SwarmSimulation:
     def __init__(self, n_bots: int = 1, ground_size: float = 1.0):
@@ -14,14 +20,22 @@ class SwarmSimulation:
         self.t_ref = 0.0
         self.n_bots = n_bots
 
-        # Initialize robots along the line
-        self.robots = []
-        x_i = ground_size / (self.n_bots + 1)
-        y_i = ground_size / self.n_bots
+        # Initialize robots in two rows at the bottom of the ground
+        per_row = int(np.ceil(n_bots / 2))
+        xs = np.linspace(0.14, 0.86, per_row) * ground_size
+        ys = np.array([0.10, 0.25]) * ground_size
         theta_i = np.pi/2
-        for i in range(n_bots):
-            self.robots.append([x_i + ground_size*i/(self.n_bots+1), y_i, theta_i])
-        self.robots = np.asarray(self.robots)
+        self.robots = np.asarray(
+                [[xs[i % per_row], ys[i // per_row], theta_i] for i in range(n_bots)])
+        if self.min_distance() < D_SAFE:
+            raise ValueError(f"{n_bots} robots do not fit in the initial layout")
+
+    def min_distance(self):
+        """Smallest centre-to-centre distance between any two robots."""
+        p = self.robots[:, :2]
+        d = np.linalg.norm(p[:, None] - p[None], axis=2)
+        np.fill_diagonal(d, np.inf)
+        return d.min()
 
     def update(self):
         self.t_ref += self.dt

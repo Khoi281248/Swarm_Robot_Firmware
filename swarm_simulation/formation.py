@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from setup import SwarmSimulation
+from setup import SwarmSimulation, D_SAFE, V_MAX
 from potential_field import potential_field
 
 eps = 1e-9
@@ -10,9 +10,15 @@ class Formation(SwarmSimulation):
     def update(self):
         self.t_ref += self.dt
         p_d = potential_field(self.robots, self.conf)
+        # limit the speed to V_MAX, keeping the direction
+        speed = np.linalg.norm(p_d, axis=1, keepdims=True)
+        p_d *= np.minimum(1.0, V_MAX / np.maximum(speed, eps))
         self.robots[:, :-1] += p_d * self.dt
         the = np.atan2(p_d[:, 1], p_d[:,0])
         self.robots[:, -1] = np.where(np.linalg.norm(p_d, axis=1) < eps, self.conf[:,-1], the)
+        d = self.min_distance()
+        if d < D_SAFE:
+            print(f"t = {self.t_ref:.2f} s: robots too close, d = {d:.4f} m")
 
     def get_targ_config(self, conf: np.ndarray):
         self.conf = conf
@@ -29,7 +35,8 @@ if __name__ == "__main__":
     y = cy + R * np.sin(th)
     dx = x - cx
     dy = y - cy
-    theta = np.arctan2(dy, dx) + np.pi / 2
+    #theta = np.arctan2(dy, dx) + np.pi / 2
+    theta = np.zeros(th.shape)
 
     end = np.array([x, y, theta])
     sim = Formation(n_bots=robot_num, ground_size=GROUND_SIZE)
