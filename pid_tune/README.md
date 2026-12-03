@@ -25,6 +25,30 @@ Counts are cumulative from the step. It uses about 12 KB of the 20 KB RAM;
 
 Output: `data/step_duty<duty>_<date>.csv`.
 
+## Motor model (open loop, results/, 2026-12-03)
+
+`./fit_motor.py results/step_duty{50,60,80,100}.csv`
+
+| Duty | Speed motor 1 / 2 [counts/s] | tau motor 1 / 2 [ms] |
+|---|---|---|
+| 50 % | did not start | |
+| 60 % | 2579 / 2512 | 212 / 226 |
+| 80 % | 4579 / 4624 | 60 / 57 |
+| 100 % | 7264 / 7375 | 36 / 35 |
+
+Starting values for a 10 ms speed PI (duty 0..1, speed in counts/s), not yet
+tested in closed loop:
+
+| | motor 1 | motor 2 |
+|---|---|---|
+| Feedforward | 0.390 + v / 11711 | 0.402 + v / 12157 |
+| Kp | 8.1e-5 | 7.9e-5 |
+| Ki [1/s, per count/s] | 7.9e-4 | 7.4e-4 |
+
+Limits of this model: tau depends strongly on duty (a step from rest includes
+breaking static friction), the speed-duty map is slightly curved, and battery
+voltage was not logged.
+
 **The firmware stays in flash: every reset or power-up starts the motors after
 3 s.** Keep the wheels off the ground, or finish with `DUTY=0 ./run.sh` to leave
 a harmless build on the chip.
