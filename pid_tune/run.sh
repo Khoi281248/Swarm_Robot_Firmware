@@ -3,7 +3,8 @@
 #   ./run.sh          100 % duty  (motors spin for 5 s: wheels OFF the ground)
 #   DUTY=0 ./run.sh   dry run, motors stay off
 #   BASE=50 DUTY=65 ./run.sh   step while running, 50 % -> 65 % at t = 0.5 s
-#   CL=2 ./run.sh     closed-loop PID test (1 = fixed gains, 2 = scheduled)
+#   CL=2 ./run.sh     closed-loop PID test (1 = fixed gains, 2 = scheduled,
+#                     3 = report gains at 1 ms)
 set -euo pipefail
 cd "$(dirname "$0")"
 

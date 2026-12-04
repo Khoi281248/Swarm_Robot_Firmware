@@ -13,6 +13,9 @@
  * report (tune_pid.py), 1 = fixed design-point gains, 2 = gains scheduled on
  * max(setpoint, measured speed) (sim_schedule.py).  The motors are kicked,
  * held at 9 rad/s, then the setpoint follows PROFILE while logging.
+ * CLOSED_LOOP = 3 : gains of the report (pid_controller.tex, design_eq.py),
+ * Kp = 0.1724, Ki = 9.032, Kd = 0, at T = 1 ms. The speed is measured over
+ * a sliding WIN_MS window, updated every 1 ms. The log is still every 10 ms.
  *
  * !!! Motors start by themselves START_DELAY_MS after every reset.
  * !!! Keep the wheels off the ground.
@@ -35,8 +38,14 @@
 #ifndef CLOSED_LOOP
 #define CLOSED_LOOP     0
 #endif
-#if CLOSED_LOOP
+#if CLOSED_LOOP == 3
+#define PID_MS          1       /* = PID period T of the report */
+#define SAMPLE_MS       10      /* log period */
+#define WIN_MS          5       /* speed window: 10 ms is marginal at 100 % */
+#elif CLOSED_LOOP
+#define PID_MS          10
 #define SAMPLE_MS       10      /* = PID period T */
+#define WIN_MS          10
 #else
 #define SAMPLE_MS       5
 #endif
@@ -51,7 +60,8 @@ float g_log[LOG_SAMPLES][3];
 float g_duty[LOG_SAMPLES][2];
 
 #define COUNTS_PER_REV  1400.0f                 /* 7 PPR x4, 1:50 gearbox */
-#define TO_RAD_S        (6.2831853f / COUNTS_PER_REV / (SAMPLE_MS / 1000.0f))
+#define TO_RAD_S        (6.2831853f / COUNTS_PER_REV / (WIN_MS / 1000.0f))
+#define LOG_DIV         (SAMPLE_MS / PID_MS)    /* PID steps per log row */
 #define HOLD_RAD_S      9.0f                    /* setpoint before logging */
 
 /* setpoint [rad/s] from t [ms] while logging */
@@ -67,16 +77,29 @@ static float profile(uint32_t t_ms)
 /* u(k) = u(k-1) + b0 e(k) + b1 e(k-1) + b2 e(k-2), duty per rad/s.
  * Pole placement, double pole at tc = 50 ms (tune_pid.py, sim_schedule.py). */
 typedef struct { float bound, b0, b1, b2; } gains_t;
+#if CLOSED_LOOP == 3
+/* report: b0 = Kp + T Ki / 2 + Kd / T, b1 = -Kp + T Ki / 2 - 2 Kd / T,
+ * b2 = Kd / T, with Kp = 0.1724, Ki = 9.032, Kd = 0, T = 1 ms */
+static const gains_t GAINS[] = {
+	{ 1e9f, 0.176916f, -0.167884f, 0.0f },
+};
+#else
 static const gains_t GAINS[] = {
 	{ 14.0f, 0.21867f, -0.21325f, 0.01415f },   /* plant 50->65 %, design point */
 	{ 22.0f, 0.03764f, -0.03510f, 0.00193f },   /* plant 65->80 % */
 	{ 1e9f,  0.00537f, -0.00352f, 0.00007f },   /* plant 85->100 % */
 };
+#endif
 
 typedef struct { float u, u_applied, e1, e2; } pid_t_;
 static pid_t_ s_pid[2];
 static volatile uint32_t s_logging;
 static uint32_t s_tick;
+static uint32_t s_sub;                       /* PID steps since the last log row */
+static int16_t  s_win[2][WIN_MS / PID_MS];   /* counts of the last steps */
+static int32_t  s_win_sum[2];
+static uint32_t s_win_i;
+static float    s_duty_sum[2];               /* duty summed over a log period */
 
 static const gains_t *gains_for(float sp, float w)
 {
@@ -177,6 +200,8 @@ int main(void)
 	__disable_irq();
 	s_pos1 = s_pos2 = 0;
 	s_tick = 0;
+	s_sub = 0;
+	s_duty_sum[0] = s_duty_sum[1] = 0.0f;
 	g_log_count = 1;
 	s_logging = 1;
 	__enable_irq();
@@ -234,19 +259,34 @@ void TIM1_UP_IRQHandler(void)
 #if CLOSED_LOOP
 	/* z^-1: apply the output computed in the previous period, then compute */
 	motors_set_duty(s_pid[0].u, s_pid[1].u);
-	float sp = s_logging ? profile(s_tick * SAMPLE_MS) : HOLD_RAD_S;
-	if (s_logging) {
-		g_duty[n - 1][0] = s_pid[0].u_applied;   /* duty during the past period */
-		g_duty[n - 1][1] = s_pid[1].u_applied;
-		s_tick++;
-	}
+	s_duty_sum[0] += s_pid[0].u_applied;        /* duty during the past period */
+	s_duty_sum[1] += s_pid[1].u_applied;
+
+	/* speed over the last WIN_MS */
+	uint32_t w = s_win_i;
+	s_win_sum[0] += d1 - s_win[0][w];
+	s_win_sum[1] += d2 - s_win[1][w];
+	s_win[0][w] = d1;
+	s_win[1][w] = d2;
+	s_win_i = (w + 1) % (WIN_MS / PID_MS);
+
+	float sp = s_logging ? profile(s_tick * PID_MS) : HOLD_RAD_S;
 	s_pid[0].u_applied = s_pid[0].u;
 	s_pid[1].u_applied = s_pid[1].u;
-	pid_step(&s_pid[0], sp, d1 * TO_RAD_S);
-	pid_step(&s_pid[1], sp, d2 * TO_RAD_S);
-	if (!s_logging)
+	pid_step(&s_pid[0], sp, s_win_sum[0] * TO_RAD_S);
+	pid_step(&s_pid[1], sp, s_win_sum[1] * TO_RAD_S);
+	if (!s_logging) {
+		s_duty_sum[0] = s_duty_sum[1] = 0.0f;
 		return;
-	g_log[n][0] = (float)(s_tick * SAMPLE_MS);
+	}
+	s_tick++;
+	if (++s_sub < LOG_DIV)
+		return;
+	s_sub = 0;
+	g_duty[n - 1][0] = s_duty_sum[0] / LOG_DIV;  /* mean duty over the row */
+	g_duty[n - 1][1] = s_duty_sum[1] / LOG_DIV;
+	s_duty_sum[0] = s_duty_sum[1] = 0.0f;
+	g_log[n][0] = (float)(s_tick * PID_MS);
 #endif
 
 #if !CLOSED_LOOP
@@ -285,7 +325,11 @@ static void sample_timer_init(void)
 	htim1.Instance = TIM1;
 	htim1.Init.Prescaler = 72 - 1;                  /* 72 MHz -> 1 MHz */
 	htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+#if CLOSED_LOOP
+	htim1.Init.Period = PID_MS * 1000 - 1;
+#else
 	htim1.Init.Period = SAMPLE_MS * 1000 - 1;
+#endif
 	htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
 	htim1.Init.RepetitionCounter = 0;
 	htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;

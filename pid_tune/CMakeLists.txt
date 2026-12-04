@@ -6,7 +6,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 set(DUTY_PERCENT 100 CACHE STRING "Motor duty during the test, 0..100")
 set(BASE_DUTY 0 CACHE STRING "Duty before the step, 0 = step from rest")
-set(CLOSED_LOOP 0 CACHE STRING "0 = open loop, 1 = PID fixed gains, 2 = PID scheduled")
+set(CLOSED_LOOP 0 CACHE STRING "0 = open loop, 1 = PID fixed gains, 2 = PID scheduled, 3 = report gains at 1 ms")
 
 # HAL drivers, timer setup and startup code are shared with ../stm32
 set(FW ${CMAKE_CURRENT_SOURCE_DIR}/../stm32)
