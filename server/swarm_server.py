@@ -5,7 +5,8 @@
   PUT  /target/<mac>   "<cmd> x y theta v"  set the target of one robot
   PUT  /formation      "cx cy R"            circle formation of all known robots
   PUT  /obstacles      "x1 y1 x2 y2 ..."    static obstacles (empty body: none)
-  GET  /robots                              all states and targets as JSON
+  GET  /robots                              all states, targets, obstacles as JSON
+  GET  /                                    web GUI (gui.html): map, targets, obstacles
 
 cmd: 0 idle, 1 go to point exact, 2 go to point fast, 3 stabilize at point,
 4 formation: x y theta is the robot's goal, the ESP32 runs the potential field
@@ -16,11 +17,13 @@ cmd: 0 idle, 1 go to point exact, 2 go to point fast, 3 stabilize at point,
 import argparse
 import json
 import math
+import os
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 IDLE = (0, 0.0, 0.0, 0.0, 0.0)
 FORMATION = 4
+GUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui.html")
 STATE_MAX_AGE = 1.0     # s, older robot states are not sent as neighbours
 MAX_NEIGHBOURS = 12     # ROBOT_MAX_NEIGHBOURS of the ESP32
 states = {}
@@ -109,6 +112,9 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(200, f"{len(robots)} robots")
 
     def do_GET(self):
+        if self.path in ("/", "/gui"):
+            with open(GUI, encoding="utf-8") as f:
+                return self._reply(200, f.read(), "text/html; charset=utf-8")
         if self.path != "/robots":
             return self._reply(404)
         self._reply(200, json.dumps({"states": states, "targets": targets,
@@ -124,5 +130,5 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    print(f"swarm server on {args.host}:{args.port}")
+    print(f"swarm server on {args.host}:{args.port}, GUI at http://localhost:{args.port}/")
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

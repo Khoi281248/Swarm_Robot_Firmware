@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swarm server</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#d9dde3; --text:#1c2430; --muted:#6b7480;
+          --accent:#2563eb; --danger:#dc2626; --ok:#16a34a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; color:var(--text); background:var(--bg);
+         display:flex; height:100vh; overflow:hidden; }
+  #wrap { flex:1; min-width:0; position:relative; }
+  #map { position:absolute; inset:0; width:100%; height:100%; display:block;
+         cursor:crosshair; background:#fff; touch-action:none; }
+  #side { flex:none; width:330px; padding:12px; overflow-y:auto; background:var(--panel);
+          border-left:1px solid var(--line); display:flex; flex-direction:column; gap:12px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 6px; }
+  section { border:1px solid var(--line); border-radius:8px; padding:10px; }
+  label { display:flex; align-items:center; gap:6px; margin:4px 0; }
+  label > span { width:70px; color:var(--muted); }
+  input, select { flex:1; min-width:0; padding:4px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  input[type=checkbox] { flex:none; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; }
+  button { padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:#fff;
+           font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { background:var(--danger); color:#fff; border-color:var(--danger); }
+  button.on { background:#fde68a; border-color:#d97706; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td { padding:2px 4px; border-bottom:1px solid var(--line); }
+  td:first-child { color:var(--muted); }
+  .robot { padding:6px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .robot.sel { border-color:var(--accent); background:#eff6ff; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+  .muted { color:var(--muted); font-size:12px; }
+  #status, #conn { font-size:12px; }
+  #status:empty { display:none; }
+  .err { color:var(--danger); }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="map"></canvas></div>
+<div id="side">
+  <div id="conn" class="muted">connecting...</div>
+  <div id="status" class="muted"></div>
+
+  <section>
+    <h2>Robots</h2>
+    <div id="robots" class="muted">none yet</div>
+  </section>
+
+  <section>
+    <h2>Target of selected robot</h2>
+    <label><span>Command</span>
+      <select id="cmd">
+        <option value="1">1 go to point, exact</option>
+        <option value="2">2 go to point, fast</option>
+        <option value="3">3 stabilize at point</option>
+        <option value="4">4 formation (APF)</option>
+        <option value="0">0 idle</option>
+      </select></label>
+    <label><span>x [m]</span><input id="tx" type="number" step="0.01" value="0"></label>
+    <label><span>y [m]</span><input id="ty" type="number" step="0.01" value="0"></label>
+    <label><span>θ [deg]</span><input id="tth" type="number" step="1" value="0"></label>
+    <label><span>v end [m/s]</span><input id="tv" type="number" step="0.05" value="0"></label>
+    <label><input id="rel" type="checkbox"> relative to the robot (x forward, y left, θ added)</label>
+    <div class="row">
+      <button class="primary" id="send">Send</button>
+      <button class="danger" id="stop">Stop</button>
+      <button class="danger" id="stopall">Stop all</button>
+    </div>
+    <p class="muted">On the map: press = position, drag = heading, release = fills the form
+      (dashed marker, not sent yet). Enter or Send sends it, Esc drops it.
+      Tick "send on release" to send right away. Negative v with a goal behind
+      the robot drives backwards.</p>
+    <label><input id="autosend" type="checkbox"> send on release</label>
+  </section>
+
+  <section>
+    <h2>Obstacles</h2>
+    <div class="row">
+      <button id="obmode">Click adds obstacle</button>
+      <button id="obclear">Clear</button>
+    </div>
+    <div id="oblist" class="muted"></div>
+  </section>
+
+  <section>
+    <h2>Formation (all robots)</h2>
+    <div class="row">
+      <input id="fcx" type="number" step="0.05" value="0" title="centre x">
+      <input id="fcy" type="number" step="0.05" value="0" title="centre y">
+      <input id="fr" type="number" step="0.05" value="0.2" title="radius">
+      <button id="form">Go</button>
+    </div>
+    <p class="muted">centre x, centre y, radius [m]</p>
+  </section>
+
+  <section>
+    <h2>View</h2>
+    <div class="row">
+      <button id="fit">Fit</button>
+      <button id="clrtrail">Clear trails</button>
+    </div>
+    <p class="muted">Wheel: zoom. Right or middle drag: pan. Grid 10 cm.</p>
+  </section>
+</div>
+
+<script>
+const COLORS = ["#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#4d7c0f", "#b45309"];
+const RHO0 = 0.13, ROBOT_R = 0.05, TRAIL = 600, STALE_S = 1.0;
+const CMD_NAME = ["idle", "exact", "fast", "stabilize", "formation"];
+const $ = id => document.getElementById(id);
+const cv = $("map"), ctx = cv.getContext("2d");
+
+let data = { states: {}, targets: {}, obstacles: [] }, serverDt = 0;
+let selected = null, trails = {}, view = { cx: 0, cy: 0, s: 400 }, fitted = false;
+let pick = null, pan = null, obMode = false, mouse = null, picked = null;
+
+/* ---- server ---- */
+async function put(path, body) {
+  const r = await fetch(path, { method: "PUT", body });
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return r.text();
+}
+function status(msg, err) { $("status").textContent = msg; $("status").className = err ? "err" : ""; }
+function conn(msg, err) { $("conn").textContent = msg; $("conn").className = err ? "err" : "muted"; }
+
+async function poll() {
+  try {
+    const t0 = Date.now() / 1000;
+    data = await (await fetch("/robots")).json();
+    data.obstacles = data.obstacles || [];
+    // server and browser clocks are the same machine most of the time; the
+    // newest state time bounds the offset otherwise
+    const times = Object.values(data.states).map(s => s.time);
+    serverDt = times.length ? Math.min(0, t0 - Math.max(...times)) : 0;
+    for (const [m, s] of Object.entries(data.states)) {
+      const tr = trails[m] || (trails[m] = []);
+      const last = tr[tr.length - 1];
+      if (!last || Math.hypot(last[0] - s.x, last[1] - s.y) > 0.002) tr.push([s.x, s.y]);
+      if (tr.length > TRAIL) tr.shift();
+    }
+    if (!selected || !data.states[selected]) selected = Object.keys(data.states).sort()[0] || null;
+    if (!fitted && Object.keys(data.states).length) { fit(); fitted = true; }
+    conn(`${Object.keys(data.states).length} robot(s), updated ${new Date().toLocaleTimeString()}`);
+    renderSide();
+  } catch (e) { conn("server not reachable: " + e.message, true); }
+  setTimeout(poll, 100);
+}
+
+/* ---- side panel ---- */
+const color = m => COLORS[Object.keys(data.states).sort().indexOf(m) % COLORS.length];
+const age = s => Date.now() / 1000 - serverDt - s.time;
+const deg = r => (r * 180 / Math.PI);
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+function renderSide() {
+  const macs = Object.keys(data.states).sort();
+  $("robots").innerHTML = macs.length ? "" : "none yet";
+  $("robots").className = macs.length ? "" : "muted";
+  for (const m of macs) {
+    const s = data.states[m], t = data.targets[m] || [0, 0, 0, 0, 0], a = age(s);
+    const d = document.createElement("div");
+    d.className = "robot" + (m === selected ? " sel" : "");
+    d.onmousedown = () => { selected = m; renderSide(); };
+    d.innerHTML = `<b><span class="dot" style="background:${color(m)}"></span>${m}</b>
+      <table>
+      <tr><td>pose</td><td>x ${s.x.toFixed(3)} y ${s.y.toFixed(3)} m, θ ${deg(wrap(s.theta)).toFixed(1)}°</td></tr>
+      <tr><td>v</td><td>${(s.v ?? 0).toFixed(3)} m/s</td></tr>
+      <tr><td>link</td><td style="color:${s.link && a < STALE_S ? "var(--ok)" : "var(--danger)"}">
+        ${s.link ? "STM32 ok" : "STM32 LOST"}, state age ${a.toFixed(2)} s</td></tr>
+      <tr><td>target</td><td>${CMD_NAME[t[0]] ?? t[0]}${t[0] ? ` (${t[1].toFixed(3)}, ${t[2].toFixed(3)}, ${deg(t[3]).toFixed(0)}°, v ${t[4]})` : ""}</td></tr>
+      </table>`;
+    $("robots").appendChild(d);
+  }
+  $("oblist").textContent = data.obstacles.length
+    ? data.obstacles.map(o => `(${o[0].toFixed(3)}, ${o[1].toFixed(3)})`).join("  ") : "none";
+}
+
+function targetBody() {
+  const cmd = +$("cmd").value;
+  let x = +$("tx").value, y = +$("ty").value, th = +$("tth").value * Math.PI / 180;
+  const v = +$("tv").value;
+  if ($("rel").checked && selected) {
+    const s = data.states[selected], c = Math.cos(s.theta), sn = Math.sin(s.theta);
+    [x, y, th] = [s.x + c * x - sn * y, s.y + sn * x + c * y, s.theta + th];
+  }
+  return `${cmd} ${x} ${y} ${th} ${v}`;
+}
+async function sendTarget() {
+  if (!selected) return status("no robot selected", true);
+  try { const b = targetBody(); await put(`/target/${selected}`, b); picked = null; status(`sent ${b} to ${selected}`); }
+  catch (e) { status(e.message, true); }
+}
+$("send").onclick = sendTarget;
+addEventListener("keydown", e => {
+  if (e.key === "Enter") sendTarget();
+  else if (e.key === "Escape") { picked = null; pick = null; }
+});
+$("stop").onclick = () => selected && put(`/target/${selected}`, "0 0 0 0 0").catch(e => status(e.message, true));
+$("stopall").onclick = () => Object.keys(data.states).forEach(m => put(`/target/${m}`, "0 0 0 0 0"));
+$("form").onclick = () => put("/formation", `${$("fcx").value} ${$("fcy").value} ${$("fr").value}`)
+  .then(t => status("formation: " + t)).catch(e => status(e.message, true));
+$("obmode").onclick = () => { obMode = !obMode; $("obmode").classList.toggle("on", obMode); };
+$("obclear").onclick = () => put("/obstacles", "").catch(e => status(e.message, true));
+$("fit").onclick = fit;
+$("clrtrail").onclick = () => { trails = {}; };
+
+/* ---- map ---- */
+const W = () => cv.width / devicePixelRatio, H = () => cv.height / devicePixelRatio;
+const toPx = (x, y) => [W() / 2 + (x - view.cx) * view.s, H() / 2 - (y - view.cy) * view.s];
+const toM = (px, py) => [view.cx + (px - W() / 2) / view.s, view.cy - (py - H() / 2) / view.s];
+
+function fit() {
+  const pts = [...Object.values(data.states).map(s => [s.x, s.y]), ...data.obstacles,
+    ...Object.values(data.targets).filter(t => t[0]).map(t => [t[1], t[2]])];
+  if (!pts.length) pts.push([0, 0]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const w = Math.max(Math.max(...xs) - Math.min(...xs), 0.6), h = Math.max(Math.max(...ys) - Math.min(...ys), 0.6);
+  view.cx = (Math.max(...xs) + Math.min(...xs)) / 2; view.cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+  view.s = Math.min(W() / (w + 0.4), H() / (h + 0.4));
+}
+
+function resize() {
+  const r = $("wrap").getBoundingClientRect();
+  cv.width = Math.round(r.width * devicePixelRatio); cv.height = Math.round(r.height * devicePixelRatio);
+}
+new ResizeObserver(resize).observe($("wrap"));
+
+function arrow(x, y, th, len, col, width) {
+  const [px, py] = toPx(x, y), ex = px + Math.cos(th) * len, ey = py - Math.sin(th) * len;
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+  const a = 0.45, hl = Math.min(10, len * 0.4);
+  ctx.beginPath(); ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - hl * Math.cos(th - a), ey + hl * Math.sin(th - a));
+  ctx.lineTo(ex - hl * Math.cos(th + a), ey + hl * Math.sin(th + a)); ctx.closePath(); ctx.fill();
+}
+
+function draw() {
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  ctx.clearRect(0, 0, W(), H());
+  // grid: 10 cm, darker every metre
+  const [x0, y1] = toM(0, 0), [x1, y0] = toM(W(), H());
+  const step = view.s * 0.1 < 6 ? 1 : 0.1;
+  for (let gx = Math.floor(x0 / step) * step; gx <= x1; gx += step) {
+    const [px] = toPx(gx, 0), major = Math.abs(gx - Math.round(gx)) < 1e-6;
+    ctx.strokeStyle = major ? "#c7ccd4" : "#eef0f3"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H()); ctx.stroke();
+  }
+  for (let gy = Math.floor(y0 / step) * step; gy <= y1; gy += step) {
+    const [, py] = toPx(0, gy), major = Math.abs(gy - Math.round(gy)) < 1e-6;
+    ctx.strokeStyle = major ? "#c7ccd4" : "#eef0f3"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(W(), py); ctx.stroke();
+  }
+  // axes
+  const [ox, oy] = toPx(0, 0);
+  arrow(0, 0, 0, 0.1 * view.s, "#94a3b8", 1.5); arrow(0, 0, Math.PI / 2, 0.1 * view.s, "#94a3b8", 1.5);
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+  ctx.fillText("x", ox + 0.1 * view.s + 4, oy + 4); ctx.fillText("y", ox - 3, oy - 0.1 * view.s - 6);
+
+  // obstacles and their repulsion range
+  for (const [x, y] of data.obstacles) {
+    const [px, py] = toPx(x, y);
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = "#fca5a5"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(px, py, RHO0 * view.s, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#dc2626"; ctx.beginPath(); ctx.arc(px, py, 6, 0, 2 * Math.PI); ctx.fill();
+  }
+
+  for (const m of Object.keys(data.states).sort()) {
+    const s = data.states[m], col = color(m), stale = age(s) > STALE_S || !s.link;
+    // trail
+    const tr = trails[m] || [];
+    ctx.strokeStyle = col + "66"; ctx.lineWidth = 2; ctx.beginPath();
+    tr.forEach(([x, y], i) => { const [px, py] = toPx(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke();
+    // target
+    const t = data.targets[m];
+    if (t && t[0]) {
+      const [px, py] = toPx(t[1], t[2]);
+      ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px - 7, py - 7); ctx.lineTo(px + 7, py + 7);
+      ctx.moveTo(px + 7, py - 7); ctx.lineTo(px - 7, py + 7); ctx.stroke();
+      if (t[0] !== 4) arrow(t[1], t[2], t[3], 28, col + "aa", 1.5);
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = col + "88"; ctx.lineWidth = 1;
+      const [rx, ry] = toPx(s.x, s.y); ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(px, py); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // robot body and heading
+    const [px, py] = toPx(s.x, s.y), r = Math.max(ROBOT_R * view.s, 6);
+    ctx.fillStyle = stale ? "#e5e7eb" : col + "33"; ctx.strokeStyle = stale ? "#9ca3af" : col;
+    ctx.lineWidth = m === selected ? 3 : 1.5;
+    ctx.beginPath(); ctx.arc(px, py, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    arrow(s.x, s.y, s.theta, r * 1.6, stale ? "#9ca3af" : col, 2.5);
+    ctx.fillStyle = "#334155"; ctx.font = "11px system-ui";
+    ctx.fillText(m.slice(-4) + (stale ? " (stale)" : ""), px + r + 4, py + r + 10);
+  }
+
+  // picked, not yet sent
+  if (picked && !pick) {
+    const [px, py] = toPx(picked.x, picked.y);
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = "#111827"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(px, py, 8, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    arrow(picked.x, picked.y, picked.th, 40, "#11182799", 2);
+    ctx.fillStyle = "#111827"; ctx.font = "11px system-ui"; ctx.fillText("not sent", px + 10, py - 10);
+  }
+  // target being picked
+  if (pick) {
+    const [px, py] = toPx(pick.x, pick.y);
+    ctx.fillStyle = "#111827"; ctx.beginPath(); ctx.arc(px, py, 4, 0, 2 * Math.PI); ctx.fill();
+    arrow(pick.x, pick.y, pick.th, 40, "#111827", 2);
+  }
+  // cursor readout
+  if (mouse) {
+    const [mx, my] = toM(mouse[0], mouse[1]);
+    ctx.fillStyle = "#475569"; ctx.font = "12px system-ui";
+    ctx.fillText(`(${mx.toFixed(3)}, ${my.toFixed(3)}) m` + (obMode ? "  click: add obstacle" : ""), 10, H() - 10);
+  }
+  requestAnimationFrame(draw);
+}
+
+const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => {
+  e.preventDefault();
+  const [ex, ey] = at(e);
+  if (e.button !== 0) { pan = { x: ex, y: ey, cx: view.cx, cy: view.cy }; return; }
+  const [x, y] = toM(...at(e));
+  if (obMode) {
+    const list = [...data.obstacles, [x, y]].flat().join(" ");
+    put("/obstacles", list).then(t => status(t)).catch(err => status(err.message, true));
+    return;
+  }
+  const s = selected && data.states[selected];
+  pick = { x, y, th: s ? Math.atan2(y - s.y, x - s.x) : 0, dragged: false };
+});
+addEventListener("mousemove", e => {
+  mouse = at(e);
+  if (pan) {
+    view.cx = pan.cx - (mouse[0] - pan.x) / view.s; view.cy = pan.cy + (mouse[1] - pan.y) / view.s;
+  } else if (pick) {
+    const [x, y] = toM(...at(e));
+    if (Math.hypot(x - pick.x, y - pick.y) * view.s > 8) { pick.th = Math.atan2(y - pick.y, x - pick.x); pick.dragged = true; }
+  }
+});
+addEventListener("mouseup", () => {
+  if (pan) { pan = null; return; }
+  if (!pick) return;
+  $("rel").checked = false;
+  $("tx").value = pick.x.toFixed(3); $("ty").value = pick.y.toFixed(3);
+  $("tth").value = deg(wrap(pick.th)).toFixed(0);
+  picked = { x: pick.x, y: pick.y, th: pick.th };
+  pick = null;
+  if ($("autosend").checked) sendTarget();
+  else status(`picked (${$("tx").value}, ${$("ty").value}, ${$("tth").value}°): press Send or Enter`);
+});
+cv.addEventListener("mouseleave", () => { mouse = null; });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const [mx, my] = toM(...at(e)), k = Math.exp(-e.deltaY * 0.0015);
+  view.s = Math.min(Math.max(view.s * k, 20), 5000);
+  const [nx, ny] = toM(...at(e));
+  view.cx += mx - nx; view.cy += my - ny;
+}, { passive: false });
+
+resize(); poll(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>
