@@ -57,8 +57,14 @@ int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1, float v1);
  *   w_c = (phi_e - sin(alpha_e)) kr cos(alpha_e) - ka sin(alpha_e)
  * The law is singular at r_e = 0: for r_e <= eps_r it is switched off
  * (v_c = 0) and only the heading is corrected, w_c = -ka theta_e, until
- * |theta_e| < eps_theta. Returns 1 when both are within tolerance. */
+ * |theta_e| < eps_theta. Returns 1 when both are within tolerance.
+ * w_max > 0 clamps |w_c| (guard: near r_e = 0 the law asks up to
+ * 2 (pi + 1) kr + ka ~ 12 rad/s whatever r_e is; a full opposite duty spin
+ * from rest browns out the robot); w_max <= 0: no clamp. */
 int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka,
-		float eps_r, float eps_theta, ctrl_vel_t *out, ctrl_err_t *err);
+		float eps_r, float eps_theta, float w_max, ctrl_vel_t *out, ctrl_err_t *err);
+
+/* Clamp a to [-m, m] */
+float ctrl_clamp(float a, float m);
 
 #endif /* CONTROL_LAW_H */

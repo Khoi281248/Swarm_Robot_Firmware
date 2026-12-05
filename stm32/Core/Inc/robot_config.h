@@ -78,6 +78,9 @@
 #define V_RATED			0.445f		/* m/s */
 #define WHEEL_W_MAX		(V_RATED / WHEEL_RADIUS)	/* 26.2 rad/s */
 #define WHEEL_W_STOP		0.3f		/* |setpoint| below this: motor off */
+/* Guard: largest duty change per PID period, 0 -> 1 in 20 ms (< tau_1 =
+ * 36 ms), to soften the current step of a sudden full duty command */
+#define PID_DU_MAX		0.05f
 
 /* ---------------- Tracking (Kanayama) ----------------
  * Characteristic polynomial matched to (s + 2)^3 at v_r = 0.2 m/s:
@@ -94,6 +97,10 @@
 #define POSE_KA			4.0f
 #define POSE_EPS_R		0.005f		/* m, = eps_p of the formation */
 #define POSE_EPS_THETA		0.06f		/* rad */
+/* Guard: |w_c| of the pose law. Near r_e = 0 the polar law asks up to
+ * ~12 rad/s; from rest that is full opposite duty on both motors, which
+ * browned out the robot (floor test 2026-12-05). */
+#define POSE_W_MAX		1.5f		/* rad/s, = TRAJ_TURN_W */
 
 /* ---------------- Commands inside the STM32 ----------------
  * Besides the commands of hardware_protocol.h */
@@ -112,6 +119,8 @@
 #define TRAJ_TURN_TIMEOUT	8.0f		/* s */
 #define TRAJ_ABORT_M		0.25f		/* position error that stops the robot */
 #define TURN_GAIN		4.0f		/* 1/s, heading feedback while turning */
+/* Guard: |omega| of every command of the tracking block (tracking, turn) */
+#define CMD_W_MAX		TRAJ_OMEGA_MAX
 
 /* ---------------- Safety ---------------- */
 #define LINK_TIMEOUT_MS		500		/* no valid package: stop */

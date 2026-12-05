@@ -46,7 +46,7 @@ static ctrl_vel_t control(uint8_t cmd, uint8_t reverse, const ctrl_pose_t *ref,
 	case STABILIZE_AT_POINT:
 		reverse = 0;
 		pose_done = (uint8_t)ctrl_pose(ref, cur, POSE_KR, POSE_KA,
-				POSE_EPS_R, POSE_EPS_THETA, &out, &err);
+				POSE_EPS_R, POSE_EPS_THETA, POSE_W_MAX, &out, &err);
 		break;
 	case CMD_TURN:
 		err.thetae = ctrl_wrap_pi(ref->theta - c.theta);
@@ -59,6 +59,7 @@ static ctrl_vel_t control(uint8_t cmd, uint8_t reverse, const ctrl_pose_t *ref,
 	xe = err.xe;
 	ye = err.ye;
 	thetae = err.thetae;
+	out.omega = ctrl_clamp(out.omega, CMD_W_MAX);	/* guard */
 	return reverse ? ctrl_reverse_vel(out) : out;
 }
 

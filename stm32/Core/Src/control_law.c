@@ -53,8 +53,13 @@ int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1, float v1)
 	return along < 0.0f && v1 < 0.0f;
 }
 
+float ctrl_clamp(float a, float m)
+{
+	return (a > m) ? m : (a < -m) ? -m : a;
+}
+
 int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka,
-		float eps_r, float eps_theta, ctrl_vel_t *out, ctrl_err_t *err)
+		float eps_r, float eps_theta, float w_max, ctrl_vel_t *out, ctrl_err_t *err)
 {
 	float dx = cur->x - ref->x, dy = cur->y - ref->y;
 	float ct = cosf(ref->theta), st = sinf(ref->theta);
@@ -84,6 +89,8 @@ int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka
 		out->v = -kr * e.re * ca;
 		out->omega = (e.phie - sa) * kr * ca - ka * sa;
 	}
+	if (w_max > 0.0f)
+		out->omega = ctrl_clamp(out->omega, w_max);
 	if (err)
 		*err = e;
 	return done;

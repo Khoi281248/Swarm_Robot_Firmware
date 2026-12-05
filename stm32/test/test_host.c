@@ -49,7 +49,8 @@ static void run_pose(void)
 
 	while (scanf("%f %f %f %f %f %f", &r.x, &r.y, &r.theta, &c.x, &c.y, &c.theta) == 6) {
 		ctrl_vel_t o;
-		int done = ctrl_pose(&r, &c, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, &o, NULL);
+		/* the law itself, no clamp: compared with pose_sim.py */
+		int done = ctrl_pose(&r, &c, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, 0.0f, &o, NULL);
 		printf("%.7g %.7g %d\n", o.v, o.omega, done);
 	}
 }
@@ -75,16 +76,19 @@ static ctrl_vel_t firmware_command(const traj_ref_t *ref, const ctrl_pose_t *cur
 	case GO_TO_POINT_EXACT:
 	case GO_TO_POINT_FAST:
 		o = ctrl_tracking(&r, ref->v, ref->omega, &c, TRACK_KX, TRACK_KY, TRACK_KTH, NULL);
-		return ref->reverse ? ctrl_reverse_vel(o) : o;
+		break;
 	case STABILIZE_AT_POINT:
-		ctrl_pose(&r, cur, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, &o, NULL);
+		ctrl_pose(&r, cur, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, POSE_W_MAX, &o, NULL);
+		o.omega = ctrl_clamp(o.omega, CMD_W_MAX);
 		return o;
 	case CMD_TURN:
 		o.omega = ref->omega + TURN_GAIN * ctrl_wrap_pi(r.theta - c.theta);
-		return ref->reverse ? ctrl_reverse_vel(o) : o;
+		break;
 	default:
 		return o;
 	}
+	o.omega = ctrl_clamp(o.omega, CMD_W_MAX);
+	return ref->reverse ? ctrl_reverse_vel(o) : o;
 }
 
 /* Goal -> interpolation -> tracking / pose -> unicycle, at CONTROL_PERIOD_S.
@@ -157,7 +161,7 @@ static void run_sim(void)
 			for (t = 0; t < 15.0f && !done; t += 0.001f) {
 				ctrl_vel_t u;
 				done = ctrl_pose(&goal, &p, POSE_KR, POSE_KA, POSE_EPS_R,
-						POSE_EPS_THETA, &u, NULL);
+						POSE_EPS_THETA, POSE_W_MAX, &u, NULL);
 				unicycle(&p, u, 0.001f);
 			}
 			float e = dist(p, goal.x, goal.y);
@@ -166,6 +170,41 @@ static void run_sim(void)
 			CHECK(done && e <= POSE_EPS_R + 1e-4f && fabsf(eth) < POSE_EPS_THETA,
 					"pose %u did not converge", i);
 		}
+	}
+
+	/* 2b. Guard: near-goal starts as on the floor test (overshoot by a few mm,
+	 * heading up to pi off). |w| must stay within POSE_W_MAX at every step. */
+	{
+		ctrl_pose_t goal = { 0.0f, 0.0f, 0.0f };
+		const float rs[] = { 0.006f, 0.01f, 0.02f, 0.05f };
+		int n = 0, conv = 0, over = 0;
+		float worst_t = 0, w_peak = 0;
+		for (unsigned i = 0; i < sizeof(rs) / sizeof(rs[0]); i++)
+			for (int a = 0; a < 12; a++)
+				for (int h = 0; h < 12; h++) {
+					float ang = 2 * CTRL_PI * a / 12, th = -CTRL_PI + 2 * CTRL_PI * h / 12 + 0.01f;
+					ctrl_pose_t p = { rs[i] * cosf(ang), rs[i] * sinf(ang), th };
+					int done = 0;
+					float t;
+					for (t = 0; t < 20.0f && !done; t += 0.001f) {
+						ctrl_vel_t u;
+						done = ctrl_pose(&goal, &p, POSE_KR, POSE_KA, POSE_EPS_R,
+								POSE_EPS_THETA, POSE_W_MAX, &u, NULL);
+						w_peak = fmaxf(w_peak, fabsf(u.omega));
+						over += fabsf(u.omega) > POSE_W_MAX + 1e-6f;
+						unicycle(&p, u, 0.001f);
+					}
+					n++;
+					if (done) {
+						conv++;
+						worst_t = fmaxf(worst_t, t);
+					}
+				}
+		printf("pose guard: %d near-goal starts (r 6..50 mm, any heading): "
+				"converged %d, slowest %.2f s, peak |w| %.3f rad/s (cap %.1f)\n",
+				n, conv, worst_t, w_peak, POSE_W_MAX);
+		CHECK(over == 0, "pose |w| above POSE_W_MAX in %d steps", over);
+		CHECK(conv == n, "%d near-goal starts did not converge in 20 s", n - conv);
 	}
 
 	/* 3. Full chain, forward EXACT goal */

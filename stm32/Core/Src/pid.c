@@ -90,6 +90,11 @@ static float pid_step(pid_state_t *p, float sp, float meas)
 	float u = p->u + PID_B0 * e + PID_B1 * p->e1 + PID_B2 * p->e2;
 
 	u = (u > 1.0f) ? 1.0f : (u < -1.0f) ? -1.0f : u;
+	/* guard: duty ramp limit (stored as the output, so no wind-up) */
+	if (u > p->u + PID_DU_MAX)
+		u = p->u + PID_DU_MAX;
+	else if (u < p->u - PID_DU_MAX)
+		u = p->u - PID_DU_MAX;
 	p->e2 = p->e1;
 	p->e1 = e;
 	p->u = u;
