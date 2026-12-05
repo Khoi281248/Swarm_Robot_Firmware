@@ -14,3 +14,6 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
 # CPU chay toc do toi da cua ESP32-C3
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+
+# Wi-Fi + mesh + HTTP khong con vua voi phan vung app 1 MB mot cach thoai mai
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

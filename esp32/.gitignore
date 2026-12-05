@@ -31,3 +31,7 @@ managed_components/
 *.log
 __pycache__/
 .DS_Store
+
+# Wi-Fi password and local settings, never commit
+sdkconfig.local
+build_proto_test/

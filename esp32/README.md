@@ -86,6 +86,25 @@ ESP32_Swarm_Robot/
 └── .devcontainer/        Môi trường Docker (tùy chọn)
 ```
 
+## Truyền thông
+
+| File | Nội dung |
+|---|---|
+| `main/protocol_master.c` | Đóng gói, tách gói UART (định dạng trong [`hardware_protocol.h`](../shared/inc/hardware_protocol.h)) |
+| `main/stm32_link.c` | Task master: gửi đích xuống STM32, đọc cấu hình robot, timeout và gửi lại |
+| `main/mesh_net.c` | Khởi tạo ESP-WIFI-MESH |
+| `main/server_task.c` | Task trao đổi với server qua HTTP; nút gốc chuyển tiếp cho các nút khác |
+
+Đặt SSID, mật khẩu router và IP server trong `idf.py menuconfig` → **Swarm robot** (không commit mật khẩu).
+
+Server thử nghiệm (chạy trên máy tính cùng mạng với router):
+```bash
+python3 ../server/swarm_server.py --port 8000
+curl http://localhost:8000/robots                          # trạng thái các robot
+curl -X PUT -d "3 0.2 0.0 0.0 0.0" http://localhost:8000/target/<mac>
+```
+Mất đích từ server quá `SWARM_TARGET_TIMEOUT_MS` thì ESP32 gửi lệnh đứng yên cho STM32.
+
 ## Làm việc nhóm
 
 1. **Đổi cấu hình bằng `idf.py menuconfig`**, rồi chép các mục đã đổi vào `sdkconfig.defaults`. File `sdkconfig` không được commit.
@@ -103,10 +122,10 @@ ESP32_Swarm_Robot/
 ## Tiến độ
 
 - [x] Cài ESP-IDF v6.1, tạo project, cấu hình chip, console, flash
+- [x] Giao thức UART với STM32 phía master (chưa thử trên mạch)
+- [x] Task trao đổi với server qua ESP-WIFI-MESH + HTTP (chưa thử trên mạch)
 - [ ] Cầu nối UART: in dữ liệu STM32 gửi sang lên cổng USB
 - [ ] Điều khiển NRST, BOOT0 của STM32
-- [ ] Giao thức gói tin UART với STM32 (`swarm_protocol.h`)
-- [ ] Truyền thông giữa các robot qua ESP-NOW
 - [ ] Nạp firmware STM32 qua ESP32-C3 (bootloader UART 8E1)
 - [ ] Cập nhật firmware ESP32 qua Wi-Fi (OTA)
 

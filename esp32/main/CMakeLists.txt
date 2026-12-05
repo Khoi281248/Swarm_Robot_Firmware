@@ -1,2 +1,10 @@
 idf_component_register(SRCS "main.c"
-                    INCLUDE_DIRS "." "../../shared")
+                            "apf.c"
+                            "protocol_master.c"
+                            "stm32_link.c"
+                            "mesh_net.c"
+                            "server_task.c"
+                            "proto_test.c"
+                            "../../shared/src/hardware_protocol.c"
+                            "../../shared/src/software_crc.c"
+                    INCLUDE_DIRS "." "../../shared/inc")

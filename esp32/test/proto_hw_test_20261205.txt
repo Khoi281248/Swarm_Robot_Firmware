@@ -1,0 +1,21 @@
+==== protocol hardware test summary ====
+T1: PASS
+   ESP32 : T1 PASS ack_first_try=1000 resent=0 failed=0 of=1000 rtt_us_min=8370 avg=8434 max=8452
+   STM32 : counters as expected
+T2: PASS
+   ESP32 : T2 PASS nack_bad_crc=30 of=30 (bit=20 byte=10) reply_id_same=30
+   STM32 : counters as expected
+T3: PASS
+   ESP32 : T3 PASS ok_with_expected_sends=200 of=200 dropped0=69(avg 8436 us) dropped1=64(avg 28379 us) dropped2=67(avg 48379 us) all_dropped_gives_timeout=5 of=5 T_out=20 ms N_retry=3
+   STM32 : counters as expected
+T4: PASS
+   ESP32 : T4 PASS ack_on_resend=100 of=100 (1 reply lost: 50, 2 lost: 50)
+   STM32 : counters as expected
+T5: PASS
+   ESP32 : T5 PASS nack_broken_firm_then_ack=4 of=4
+   STM32 : counters as expected
+T6: PASS
+   ESP32 : T6 PASS nack_unknown_cmd_no_resend=12 of=12
+   STM32 : counters as expected
+cases flagged: 0
+ALL PASSED

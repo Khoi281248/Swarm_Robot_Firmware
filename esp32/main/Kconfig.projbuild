@@ -1,0 +1,56 @@
+menu "Swarm robot"
+
+    config SWARM_ROUTER_SSID
+        string "Router SSID"
+        default "swarm"
+
+    config SWARM_ROUTER_PASSWORD
+        string "Router password"
+        default ""
+
+    config SWARM_WIFI_CHANNEL
+        int "Wi-Fi channel (0: scan all)"
+        range 0 13
+        default 0
+
+    config SWARM_MESH_PASSWORD
+        string "Mesh softAP password (at least 8 characters)"
+        default "swarm-mesh"
+
+    config SWARM_MESH_MAX_LAYER
+        int "Maximum mesh layers"
+        range 2 25
+        default 4
+
+    config SWARM_SERVER_IP
+        string "Server IPv4 address"
+        default "192.168.1.100"
+
+    config SWARM_SERVER_PORT
+        int "Server port"
+        range 1 65535
+        default 8000
+
+    config SWARM_SERVER_PERIOD_MS
+        int "Server exchange period (ms)"
+        range 20 5000
+        default 100
+
+    config SWARM_LINK_PERIOD_MS
+        int "STM32 transaction period (ms)"
+        range 10 1000
+        default 50
+
+    config SWARM_TARGET_TIMEOUT_MS
+        int "Stop the robot if no target from the server for (ms)"
+        range 100 10000
+        default 1000
+
+    config SWARM_PROTO_TEST
+        bool "Protocol test firmware instead of the robot firmware"
+        default n
+        help
+            Runs the report's protocol test plan against the STM32 with fault
+            injection, driven by test/proto_hw_test.py. No Wi-Fi.
+
+endmenu

@@ -91,6 +91,7 @@ Không commit `sdkconfig` vì mỗi lần nâng cấp ESP-IDF hoặc chạy menu
 | `CONFIG_IDF_TARGET` | `"esp32c3"` | Chip trên mạch. Không đặt thì ESP-IDF mặc định build cho ESP32 đời đầu (kiến trúc Xtensa, khác hoàn toàn) |
 | `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` | `y` | Log (`printf`, `ESP_LOGI`) và nhập liệu đi qua **cổng USB-C**. Mặc định là UART0, nhưng UART0 (IO20, IO21) không nối ra ngoài, nên sẽ không thấy log |
 | `CONFIG_ESPTOOLPY_FLASHSIZE_4MB` | `y` | Module **WROOM-02 có 4 MB flash**. Mặc định ESP-IDF chỉ dùng 2 MB, phí một nửa |
+| `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE` | `y` | Phân vùng app 1,5 MB, chừa chỗ cho Wi-Fi, mesh và HTTP |
 | `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160` | `y` | Tốc độ tối đa của ESP32-C3. Nếu sau này cần tiết kiệm pin thì hạ xuống 80 MHz |
 
 **Cách đổi cấu hình:**
