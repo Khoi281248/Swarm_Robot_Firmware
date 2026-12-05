@@ -34,6 +34,7 @@
 
 #include "app_tasks.h"
 #include "motor.h"
+#include "robot_config.h"
 #include "robot_state.h"
 
 /* USER CODE END Includes */
@@ -61,6 +62,8 @@
 xSemaphoreHandle ref_pos_mutex;		/* reference: protocol / circle demo -> tracking */
 volatile float xr, yr, thetar, vr, omegar;
 volatile uint8_t command;		/* CMD_IDLE until a command arrives */
+volatile uint8_t ref_reverse;		/* reference of the virtual robot */
+traj_goal_t g_goal;			/* protocol -> interpolation */
 
 xSemaphoreHandle posture_mutex;		/* pose: encoder (x, y), IMU (theta) */
 volatile float xc, yc, thetac;
@@ -134,15 +137,18 @@ int main(void)
 	if (!posture_mutex || !velocity_mutex || !ref_pos_mutex || !cmd_mutex)
 		Error_Handler();
 	/* Task creation after shared resources have been initiated.
-	 * All above the CubeMX default task (osPriorityNormal = 24). In every
-	 * 10 ms tick: encoder -> PID -> tracking, so each uses fresh data. */
+	 * All above the CubeMX default task (osPriorityNormal = 24). The motor
+	 * speed PID runs every 1 ms at the top priority; in every 10 ms tick:
+	 * encoder (odometry) -> interpolation -> tracking. */
+	pid_loop_task_start(31);
 	encoder_task_start(30);
-	pid_loop_task_start(29);
 	imu_task_start(28);
-	tracking_task_start(27);
 #ifdef CIRCLE_DEMO
+	tracking_task_start(27);
 	circle_demo_task_start(26);
 #else
+	interpolation_task_start(27);
+	tracking_task_start(26);
 	protocol_task_start(&huart1, 25);
 #endif
 

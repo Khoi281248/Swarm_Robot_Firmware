@@ -121,18 +121,19 @@ Cổng **J3** (SWD) nối với ST-Link:
 | `configUSE_NEWLIB_REENTRANT` | 1 (cần cho `snprintf` trong task) |
 | Timebase HAL | TIM1 |
 
-Kiến trúc task (nhánh `feature/circle_tracking`):
+Kiến trúc task:
 
 | Task | File | Chu kỳ | Ưu tiên | Việc |
 |---|---|---|---|---|
 | `encoder` | `encoder.c` | 10 ms | 30 | Đọc encoder, vận tốc bánh (rad/s), odometry x, y |
 | `pid` | `pid.c` | 10 ms | 29 | PID vận tốc hai bánh (hệ số cố định, xem `robot_config.h`), PWM |
 | `imu` | `imu.c` | 5 ms | 28 | Đọc gyro z ICM-42670-P qua I2C2, hiệu chuẩn bias, tích phân góc yaw |
-| `tracking` | `tracking.c` | 10 ms | 27 | Bám quỹ đạo Kanayama / ổn định tư thế, ra `v_cmd`, `omega_cmd` |
+| `interp` | `interpolation.c`, `trajectory.c` | 10 ms | 27 | Nội suy Hermite từ đích của ESP32 ra cấu hình tham chiếu (không chạy khi `CIRCLE_DEMO`) |
+| `tracking` | `tracking.c` | 10 ms | 26 (27 khi `CIRCLE_DEMO`) | Bám quỹ đạo Kanayama / ổn định tư thế, ra `v_cmd`, `omega_cmd` |
 | `circle` | `circle_demo.c` | 10 ms | 26 | Chỉ khi build `CIRCLE_DEMO`: tạo quỹ đạo tròn |
 | `protocol` | `protocol_slave.c` | Theo gói UART | 25 | Nhận lệnh, gửi trạng thái cho ESP32-C3 (không chạy khi `CIRCLE_DEMO`) |
 
-Trong mỗi tick 10 ms: encoder → PID → tracking, nên mỗi task dùng dữ liệu mới của cùng chu kỳ. Dữ liệu dùng chung và mutex: xem `Core/Inc/robot_state.h`. Thông số robot (bán kính bánh, R_chassis, chiều động cơ, hệ số PID): `Core/Inc/robot_config.h`.
+Trong mỗi tick 10 ms: encoder → PID → interp → tracking, nên mỗi task dùng dữ liệu mới của cùng chu kỳ. Dữ liệu dùng chung và mutex: xem `Core/Inc/robot_state.h`. Thông số robot (bán kính bánh, R_chassis, chiều động cơ, hệ số PID): `Core/Inc/robot_config.h`.
 
 ### Chạy thử vòng tròn
 
@@ -153,6 +154,21 @@ Quy tắc:
 - Mỗi ngoại vi chỉ do một task dùng (I2C2 → `imuTask`, UART1 → `commTask`).
 - Dữ liệu dùng chung phải bảo vệ bằng mutex hoặc vùng găng (critical section).
 - Ngắt nào gọi hàm FreeRTOS thì phải có priority ≥ 5 và chỉ dùng các hàm `...FromISR`.
+
+## Điều khiển từ server
+
+Gốc toạ độ là vị trí robot lúc reset, trục x hướng về phía trước (giữ robot đứng yên 2 s đầu để hiệu chuẩn IMU). Gửi đích qua server (xem [../esp32/README.md](../esp32/README.md)): `"<cmd> x y theta v"`.
+
+| cmd | Hành vi |
+|---|---|
+| 0 | Đứng yên |
+| 1 | Nội suy đến `x, y, theta` (vận tốc cuối `v`), rồi ổn định tại đó |
+| 2 | Nội suy đến `x, y`, rồi ổn định tại đó |
+| 3 | Bộ điều khiển ổn định vị trí đến `x, y, theta` |
+
+Đích lệch hướng hơn 45° thì robot quay tại chỗ trước. Robot dừng khi: không có gói hợp lệ trong 500 ms; sai số bám quá 0,25 m hoặc quay quá 8 s không tới hướng (chờ đích khác, hoặc gửi 0 rồi gửi lại). Thông số: `robot_config.h`.
+
+**Lần đầu: kê bánh khỏi mặt bàn.** Trước đó, với cmd 0, đẩy và xoay robot bằng tay rồi xem `curl .../robots`: đẩy tới thì `x` tăng, xoay ngược chiều kim đồng hồ thì `theta` tăng.
 
 ## Làm việc nhóm
 
@@ -177,7 +193,7 @@ Quy tắc:
 - [x] PID tốc độ hai bánh (`pid.c`), đọc encoder và odometry (`encoder.c`)
 - [x] `imu`: đọc gyro z, hiệu chuẩn bias, góc yaw (chưa dùng lọc Mahony)
 - [ ] Chạy thử vòng tròn trên sàn (`CIRCLE_DEMO`)
-- [ ] `commTask`: giao thức UART với ESP32-C3
+- [x] Giao thức UART với ESP32-C3, nội suy quỹ đạo (chưa chạy thử trên mạch)
 - [ ] Nạp firmware STM32 qua ESP32-C3
 
 ## Giấy phép

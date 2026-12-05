@@ -1,0 +1,372 @@
+/**
+ * @file    : test_host.c
+ * @brief   : Host tests of the pure C parts of the STM32 firmware: control laws
+ * (control_law.c), interpolation (trajectory.c) and the UART package codec
+ * (shared/src/hardware_protocol.c). Driven by run_tests.py, which compares the
+ * numbers with the Python simulations of the report.
+ *
+ *   test_host kan    < "xr yr thr vr wr xc yc thc" lines  -> "v w"
+ *   test_host pose   < "xr yr thr xc yc thc" lines         -> "v w done"
+ *   test_host spline                                       -> segment dumps
+ *   test_host sim                                          -> closed loop checks
+ *   test_host proto                                        -> codec checks
+ *   test_host frame  < "id cmd ack b0..b7" lines           -> hex frame
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "control_law.h"
+#include "hardware_protocol.h"
+#include "robot_config.h"
+#include "software_crc.h"
+#include "trajectory.h"
+
+static int failures;
+
+#define CHECK(cond, ...) do { \
+	if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+		printf(__VA_ARGS__); printf("\n"); } \
+} while (0)
+
+/* ---------------------------------------------------------------- */
+static void run_kan(void)
+{
+	ctrl_pose_t r, c;
+	float vr, wr;
+
+	while (scanf("%f %f %f %f %f %f %f %f", &r.x, &r.y, &r.theta, &vr, &wr,
+			&c.x, &c.y, &c.theta) == 8) {
+		ctrl_vel_t o = ctrl_tracking(&r, vr, wr, &c, TRACK_KX, TRACK_KY, TRACK_KTH, NULL);
+		printf("%.7g %.7g\n", o.v, o.omega);
+	}
+}
+
+static void run_pose(void)
+{
+	ctrl_pose_t r, c;
+
+	while (scanf("%f %f %f %f %f %f", &r.x, &r.y, &r.theta, &c.x, &c.y, &c.theta) == 6) {
+		ctrl_vel_t o;
+		int done = ctrl_pose(&r, &c, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, &o, NULL);
+		printf("%.7g %.7g %d\n", o.v, o.omega, done);
+	}
+}
+
+/* ---------------------------------------------------------------- */
+/* Unicycle with midpoint heading, as in the Python simulations */
+static void unicycle(ctrl_pose_t *p, ctrl_vel_t u, float dt)
+{
+	float th = p->theta + 0.5f * u.omega * dt;
+	p->x += u.v * cosf(th) * dt;
+	p->y += u.v * sinf(th) * dt;
+	p->theta += u.omega * dt;
+}
+
+/* same as tracking.c control(): the firmware law incl. reverse mapping */
+static ctrl_vel_t firmware_command(const traj_ref_t *ref, const ctrl_pose_t *cur)
+{
+	ctrl_pose_t r = { ref->x, ref->y, ref->theta };
+	ctrl_pose_t c = ref->reverse ? ctrl_reverse_pose(cur) : *cur;
+	ctrl_vel_t o = { 0, 0 };
+
+	switch (ref->cmd) {
+	case GO_TO_POINT_EXACT:
+	case GO_TO_POINT_FAST:
+		o = ctrl_tracking(&r, ref->v, ref->omega, &c, TRACK_KX, TRACK_KY, TRACK_KTH, NULL);
+		return ref->reverse ? ctrl_reverse_vel(o) : o;
+	case STABILIZE_AT_POINT:
+		ctrl_pose(&r, cur, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, &o, NULL);
+		return o;
+	case CMD_TURN:
+		o.omega = ref->omega + TURN_GAIN * ctrl_wrap_pi(r.theta - c.theta);
+		return ref->reverse ? ctrl_reverse_vel(o) : o;
+	default:
+		return o;
+	}
+}
+
+/* Goal -> interpolation -> tracking / pose -> unicycle, at CONTROL_PERIOD_S.
+ * Returns the final pose; *min_v / *max_v are the extreme commanded v */
+static ctrl_pose_t closed_loop(ctrl_pose_t p, const traj_goal_t *g, float t_end,
+		float *min_v, float *max_v, int *saw_reverse, FILE *log)
+{
+	traj_t tr;
+	float dt = CONTROL_PERIOD_S;
+
+	traj_init(&tr);
+	*min_v = 1e9f;
+	*max_v = -1e9f;
+	*saw_reverse = 0;
+	for (float t = 0; t < t_end; t += dt) {
+		traj_update(&tr, g, p.x, p.y, p.theta, dt);
+		ctrl_vel_t u = firmware_command(&tr.ref, &p);
+		if (tr.ref.reverse)
+			*saw_reverse = 1;
+		if (tr.ref.cmd == GO_TO_POINT_EXACT || tr.ref.cmd == GO_TO_POINT_FAST) {
+			*min_v = fminf(*min_v, u.v);
+			*max_v = fmaxf(*max_v, u.v);
+		}
+		if (log)
+			fprintf(log, "%.3f %.4f %.4f %.4f %d %d %.4f %.4f\n", t, p.x, p.y,
+					p.theta, tr.ref.cmd, tr.ref.reverse, u.v, u.omega);
+		unicycle(&p, u, dt);
+	}
+	return p;
+}
+
+static float dist(ctrl_pose_t p, float x, float y)
+{
+	return hypotf(p.x - x, p.y - y);
+}
+
+static void run_sim(void)
+{
+	float mn, mx;
+	int rev;
+
+	/* 1. Kanayama on the report's circle (v_r = 0.2 m/s), start off the path */
+	{
+		const float R = 0.3f, V = 0.2f, W = V / R, dt = 0.001f;
+		ctrl_pose_t p = { 0.05f, -0.05f, 0.3f };
+		float err_end = 0;
+		for (float t = 0; t < 10.0f; t += dt) {
+			float ph = W * t;
+			ctrl_pose_t r = { R * sinf(ph), R * (1 - cosf(ph)), ph };
+			ctrl_vel_t u = ctrl_tracking(&r, V, W, &p, TRACK_KX, TRACK_KY, TRACK_KTH, NULL);
+			unicycle(&p, u, dt);
+			err_end = dist(p, r.x, r.y);
+		}
+		printf("circle: final position error %.5f m\n", err_end);
+		CHECK(err_end < 1e-3f, "circle tracking did not converge (%.4f)", err_end);
+	}
+
+	/* 2. Pose stabilization from the pose_sim.py start configurations */
+	{
+		const float C = 0.5f, S = 0.3f;
+		const ctrl_pose_t starts[] = {
+			{ C - S, C, 0.0f }, { C, C + S, -CTRL_PI / 2 },
+			{ C + S, C, CTRL_PI }, { C - S * 0.70710678f, C - S * 0.70710678f, CTRL_PI / 8 - 1 },
+		};
+		ctrl_pose_t goal = { C, C, 0.0f };
+		for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+			ctrl_pose_t p = starts[i];
+			int done = 0;
+			float t;
+			for (t = 0; t < 15.0f && !done; t += 0.001f) {
+				ctrl_vel_t u;
+				done = ctrl_pose(&goal, &p, POSE_KR, POSE_KA, POSE_EPS_R,
+						POSE_EPS_THETA, &u, NULL);
+				unicycle(&p, u, 0.001f);
+			}
+			float e = dist(p, goal.x, goal.y);
+			float eth = ctrl_wrap_pi(p.theta - goal.theta);
+			printf("pose %u: done=%d t=%.2f s r_e=%.4f m theta_e=%.3f rad\n", i, done, t, e, eth);
+			CHECK(done && e <= POSE_EPS_R + 1e-4f && fabsf(eth) < POSE_EPS_THETA,
+					"pose %u did not converge", i);
+		}
+	}
+
+	/* 3. Full chain, forward EXACT goal */
+	{
+		traj_goal_t g = { GO_TO_POINT_EXACT, 0.4f, 0.2f, 0.5f, 0.1f };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
+		printf("exact fwd: end (%.4f %.4f %.3f) min v %.3f max v %.3f reverse %d\n",
+				p.x, p.y, p.theta, mn, mx, rev);
+		CHECK(dist(p, g.x, g.y) < 0.006f && fabsf(ctrl_wrap_pi(p.theta - g.theta)) < 0.07f,
+				"forward exact goal not reached");
+		CHECK(!rev && mn > -1e-3f, "forward goal drove backwards");
+	}
+
+	/* 4. Reverse: goal behind the robot with v < 0 (report sec. reverse) */
+	{
+		FILE *log = fopen("reverse_log.txt", "w");
+		traj_goal_t g = { GO_TO_POINT_EXACT, -0.4f, 0.1f, 0.0f, -0.1f };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, log);
+		if (log)
+			fclose(log);
+		printf("exact rev: end (%.4f %.4f %.3f) min v %.3f max v %.3f reverse %d\n",
+				p.x, p.y, p.theta, mn, mx, rev);
+		CHECK(rev, "reverse mode not used");
+		CHECK(mx < 1e-3f, "reverse goal commanded v > 0 while tracking (%.3f)", mx);
+		CHECK(dist(p, g.x, g.y) < 0.006f && fabsf(ctrl_wrap_pi(p.theta - g.theta)) < 0.07f,
+				"reverse goal not reached");
+	}
+
+	/* 5. Goal behind but v >= 0: no reverse (turn on the spot, then forward) */
+	{
+		traj_goal_t g = { GO_TO_POINT_EXACT, -0.4f, 0.1f, CTRL_PI, 0.1f };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 12.0f, &mn, &mx, &rev, NULL);
+		printf("behind, v>0: end (%.4f %.4f %.3f) reverse %d min v %.3f\n",
+				p.x, p.y, p.theta, rev, mn);
+		CHECK(!rev, "reverse used although v_{k+1} >= 0");
+		CHECK(dist(p, g.x, g.y) < 0.006f, "goal not reached");
+	}
+
+	/* 6. v < 0 but the goal is in front: no reverse */
+	{
+		traj_goal_t g = { GO_TO_POINT_EXACT, 0.4f, 0.0f, 0.0f, -0.1f };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
+		printf("front, v<0: end (%.4f %.4f %.3f) reverse %d\n", p.x, p.y, p.theta, rev);
+		CHECK(!rev, "reverse used although the goal is in front");
+		CHECK(dist(p, g.x, g.y) < 0.006f, "goal not reached");
+	}
+
+	/* 7. FAST goal and STABILIZE goal */
+	{
+		traj_goal_t g = { GO_TO_POINT_FAST, 0.3f, -0.3f, 0, 0 };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
+		printf("fast: end (%.4f %.4f %.3f)\n", p.x, p.y, p.theta);
+		CHECK(dist(p, g.x, g.y) < 0.006f, "fast goal not reached");
+		g = (traj_goal_t){ STABILIZE_AT_POINT, 0.05f, 0.05f, 1.0f, 0 };
+		p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 10.0f, &mn, &mx, &rev, NULL);
+		printf("stabilize: end (%.4f %.4f %.3f)\n", p.x, p.y, p.theta);
+		CHECK(dist(p, g.x, g.y) < 0.006f && fabsf(ctrl_wrap_pi(p.theta - 1.0f)) < 0.07f,
+				"stabilize goal not reached");
+	}
+
+	/* 8. Reverse mapping identities */
+	{
+		ctrl_pose_t p = { 0.1f, 0.2f, 0.3f };
+		ctrl_pose_t q = ctrl_reverse_pose(&p);
+		ctrl_vel_t v = ctrl_reverse_vel((ctrl_vel_t){ 0.15f, 0.7f });
+		/* same kinematics: v cos(theta) = v~ cos(theta~) */
+		CHECK(fabsf(0.15f * cosf(p.theta) - v.v * cosf(q.theta)) < 1e-6f
+				&& fabsf(0.15f * sinf(p.theta) - v.v * sinf(q.theta)) < 1e-6f
+				&& v.omega == 0.7f, "reverse map changes the kinematics");
+		CHECK(ctrl_wrap_pi(-CTRL_PI) > 3.14159f, "wrap(-pi) must be +pi");
+		CHECK(fabsf(ctrl_wrap_pi(3 * CTRL_PI / 2) + CTRL_PI / 2) < 1e-6f, "wrap");
+	}
+}
+
+/* ---------------------------------------------------------------- */
+static void dump_segment(const char *name, ctrl_pose_t p, traj_goal_t g, float v0_hint)
+{
+	traj_t tr;
+
+	(void)v0_hint;
+	traj_init(&tr);
+	traj_update(&tr, &g, p.x, p.y, p.theta, CONTROL_PERIOD_S);
+	printf("seg %s %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", name, tr.reverse,
+			tr.p0[0], tr.p0[1], tr.m0[0], tr.m0[1], tr.p1[0], tr.p1[1],
+			tr.m1[0], tr.m1[1], tr.dt);
+	while (tr.phase == TRAJ_TRACK) {
+		printf("ref %.9g %.9g %.9g %.9g %.9g %.9g %d\n", tr.t, tr.ref.x, tr.ref.y,
+				tr.ref.theta, tr.ref.v, tr.ref.omega, tr.ref.reverse);
+		/* follow the reference exactly: no abort, no replanning */
+		traj_update(&tr, &g, tr.ref.x, tr.ref.y, tr.ref.theta, CONTROL_PERIOD_S);
+	}
+}
+
+static void run_spline(void)
+{
+	dump_segment("fwd", (ctrl_pose_t){ 0, 0, 0.2f },
+			(traj_goal_t){ GO_TO_POINT_EXACT, 0.5f, 0.3f, 1.2f, 0.1f }, 0);
+	dump_segment("fast", (ctrl_pose_t){ 0.1f, 0.1f, 0.0f },
+			(traj_goal_t){ GO_TO_POINT_FAST, 0.4f, 0.35f, 0, 0 }, 0);
+	dump_segment("rev", (ctrl_pose_t){ 0, 0, 0 },
+			(traj_goal_t){ GO_TO_POINT_EXACT, -0.4f, 0.1f, 0.0f, -0.1f }, 0);
+}
+
+/* ---------------------------------------------------------------- */
+static void run_proto(void)
+{
+	/* CRC-16/CCITT-FALSE check value */
+	CHECK(compute_crc((const uint8_t *)"123456789", 9) == 0x29B1, "CRC check value");
+
+	proto_msg_t m = { .id = 0x1234, .cmd = GO_TO_POINT_EXACT, .ack = PROTO_ACK_REQUEST,
+		.body = { 0.5f, -0.25f, 1.5f, -0.1f } };
+	uint8_t f[PROTO_FRAME_LEN];
+	proto_encode(&m, f);
+	CHECK(f[0] == 0xAA && f[1] == 0x55 && f[2] == 0x34 && f[3] == 0x12 && f[4] == 1
+			&& f[37] == 2, "header layout");
+
+	proto_parser_t ps;
+	proto_msg_t out;
+	proto_result_t r = PROTO_NONE;
+	proto_parser_reset(&ps);
+	/* garbage, a lone SOP byte and a double 0xAA before the package */
+	const uint8_t junk[] = { 0x00, 0x55, 0xAA, 0x00, 0x13, 0xAA, 0xAA };
+	for (unsigned i = 0; i < sizeof(junk); i++)
+		CHECK(proto_parser_push(&ps, junk[i], &out) == PROTO_NONE, "junk");
+	for (int i = 1; i < PROTO_FRAME_LEN; i++)	/* f[0] = 0xAA already sent */
+		r = proto_parser_push(&ps, f[i], &out);
+	CHECK(r == PROTO_FRAME_OK && out.id == m.id && out.cmd == m.cmd && out.ack == m.ack
+			&& memcmp(out.body, m.body, sizeof(m.body)) == 0, "round trip after junk");
+
+	/* every single bit flip in ID .. CRC is detected */
+	int missed = 0;
+	for (int bit = 16; bit < PROTO_FRAME_LEN * 8; bit++) {
+		uint8_t g[PROTO_FRAME_LEN];
+		memcpy(g, f, sizeof(g));
+		g[bit / 8] ^= (uint8_t)(1u << (bit % 8));
+		proto_parser_reset(&ps);
+		r = PROTO_NONE;
+		for (int i = 0; i < PROTO_FRAME_LEN; i++)
+			r = proto_parser_push(&ps, g[i], &out);
+		if (r != PROTO_FRAME_BAD_CRC)
+			missed++;
+	}
+	CHECK(missed == 0, "%d bit flips not detected", missed);
+
+	/* back to back packages */
+	proto_parser_reset(&ps);
+	int n_ok = 0;
+	for (int k = 0; k < 3; k++)
+		for (int i = 0; i < PROTO_FRAME_LEN; i++)
+			n_ok += proto_parser_push(&ps, f[i], &out) == PROTO_FRAME_OK;
+	CHECK(n_ok == 3, "back to back: %d of 3", n_ok);
+
+	/* NACK error code */
+	proto_msg_t nk = m;
+	nk.ack = PROTO_ACK_NACK;
+	proto_set_error(&nk, PROTO_ERR_UNKNOWN_CMD);
+	proto_encode(&nk, f);
+	proto_parser_reset(&ps);
+	for (int i = 0; i < PROTO_FRAME_LEN; i++)
+		r = proto_parser_push(&ps, f[i], &out);
+	CHECK(r == PROTO_FRAME_OK && proto_get_error(&out) == PROTO_ERR_UNKNOWN_CMD
+			&& f[5] == 3 && f[6] == 0 && f[7] == 0 && f[8] == 0, "error code word");
+	printf("proto: done\n");
+}
+
+static void run_frame(void)
+{
+	unsigned id, cmd, ack;
+	proto_msg_t m;
+
+	while (scanf("%u %u %u %f %f %f %f %f %f %f %f", &id, &cmd, &ack, &m.body[0],
+			&m.body[1], &m.body[2], &m.body[3], &m.body[4], &m.body[5],
+			&m.body[6], &m.body[7]) == 11) {
+		uint8_t f[PROTO_FRAME_LEN];
+		m.id = (uint16_t)id;
+		m.cmd = (uint8_t)cmd;
+		m.ack = (uint8_t)ack;
+		proto_encode(&m, f);
+		for (int i = 0; i < PROTO_FRAME_LEN; i++)
+			printf("%02x", f[i]);
+		printf("\n");
+	}
+}
+
+int main(int argc, char **argv)
+{
+	const char *mode = argc > 1 ? argv[1] : "sim";
+
+	if (!strcmp(mode, "kan"))
+		run_kan();
+	else if (!strcmp(mode, "pose"))
+		run_pose();
+	else if (!strcmp(mode, "spline"))
+		run_spline();
+	else if (!strcmp(mode, "proto"))
+		run_proto();
+	else if (!strcmp(mode, "frame"))
+		run_frame();
+	else
+		run_sim();
+	if (failures)
+		printf("%d FAILURES\n", failures);
+	return failures ? 1 : 0;
+}

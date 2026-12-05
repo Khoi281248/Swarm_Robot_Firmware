@@ -2,13 +2,16 @@
  * @file    : robot_state.h
  * @brief   : Shared resources between the application tasks (defined in main.c).
  *
- *  ref_pos_mutex  : xr, yr, thetar, vr, omegar, command
- *                   written by the protocol / circle demo, read by tracking.
+ *  ref_pos_mutex  : g_goal, written by the protocol, read by interpolation.
+ *                   xr, yr, thetar, vr, omegar, command, written by
+ *                   ref_reverse, written by interpolation / circle demo,
+ *                   read by tracking.
  *  posture_mutex  : xc, yc, thetac (current pose, odometry + IMU yaw)
  *                   written by encoder (x, y) and IMU (theta) tasks.
  *  velocity_mutex : vc, omegac (measured robot velocity),
- *                   wheel_w_meas[] (measured wheel speed, rad/s)
- *                   written by the encoder task, read by PID and protocol.
+ *                   wheel_w_meas[] (wheel speed over CONTROL_PERIOD_MS, rad/s)
+ *                   written by the encoder task, read by the protocol.
+ *                   (The PID measures its own speed every 1 ms.)
  *  cmd_mutex      : v_cmd, omega_cmd (robot velocity command)
  *                   written by tracking, read by the PID task.
  *
@@ -25,16 +28,18 @@
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "semphr.h"
+#include "trajectory.h"
 
 enum { WHEEL_LEFT = 0, WHEEL_RIGHT = 1 };
 
-/* idle: no command received, the robot stays still */
-#define CMD_IDLE		0x00
 
 extern xSemaphoreHandle ref_pos_mutex, posture_mutex, velocity_mutex, cmd_mutex;
 
+extern traj_goal_t g_goal;
+
 extern volatile float xr, yr, thetar, vr, omegar;
 extern volatile uint8_t command;
+extern volatile uint8_t ref_reverse;	/* reference is of the virtual robot */
 
 extern volatile float xc, yc, thetac;
 extern volatile float vc, omegac;

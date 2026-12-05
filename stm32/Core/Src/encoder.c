@@ -1,11 +1,9 @@
 /**
  * @file    : encoder.c
- * @brief   : Encoder task (sensor block): every CONTROL_PERIOD_MS read both
- * encoders, publish the wheel speeds and robot velocity, and integrate the
- * odometry x, y with the heading from the IMU task.
- *
- * It has the highest priority of the control tasks, so in each tick it runs
- * before the PID task, which then uses the speeds of the same period.
+ * @brief   : Encoder task (sensor block): every CONTROL_PERIOD_MS take the
+ * encoder counts accumulated by the 1 ms PID task, publish the wheel speeds and
+ * robot velocity, and integrate the odometry x, y with the heading from the
+ * IMU task.
  *
  * If the IMU is not available, the heading is integrated from the wheels:
  * dtheta = (ds_right - ds_left) / (2 R_chassis).
@@ -16,7 +14,6 @@
 
 #include <math.h>
 #include "app_tasks.h"
-#include "motor.h"
 #include "robot_config.h"
 #include "robot_state.h"
 
@@ -36,8 +33,11 @@ static void encoder_task(void *arg)
 	for (;;) {
 		vTaskDelayUntil(&tick, pdMS_TO_TICKS(CONTROL_PERIOD_MS));
 
-		int32_t cl = motor_encoder_delta(WHEEL_LEFT);
-		int32_t cr = motor_encoder_delta(WHEEL_RIGHT);
+		int32_t counts[2];
+
+		pid_take_counts(counts);
+		int32_t cl = counts[WHEEL_LEFT];
+		int32_t cr = counts[WHEEL_RIGHT];
 		float wl = cl * ENC_RAD_PER_COUNT / CONTROL_PERIOD_S;
 		float wr = cr * ENC_RAD_PER_COUNT / CONTROL_PERIOD_S;
 		float dsl = cl * ENC_RAD_PER_COUNT * WHEEL_RADIUS;

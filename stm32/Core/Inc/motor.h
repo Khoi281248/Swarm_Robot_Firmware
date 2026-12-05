@@ -19,7 +19,7 @@ void motor_set_duty(int wheel, float duty);
 void motor_stop_all(void);
 
 /* Encoder counts since the last call, positive = wheel forward.
- * Only the encoder task calls this. */
+ * Only the PID task calls this (every PID_PERIOD_MS). */
 int32_t motor_encoder_delta(int wheel);
 
 #endif /* MOTOR_H */

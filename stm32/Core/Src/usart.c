@@ -24,7 +24,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "hardware_protocol.h"
-#include "software_crc.h"
+#include "app_tasks.h"
 
 /* USER CODE END 0 */
 
@@ -122,57 +122,37 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 }
 
 /* USER CODE BEGIN 1 */
-static protocol_package_t s_recv_package;
-static protocol_recv_state_t s_recv_state;
-static BaseType_t s_protocol_task_wake;
+
+/* Byte wise reception (report: find SOP, take 38 bytes, check CRC). Every
+ * complete package, good or with a bad CRC, goes to the protocol task. */
+static uint8_t s_rx_byte;
+static proto_parser_t s_parser;
 extern QueueHandle_t g_protocol_queue;
 
 void protocol_receive_init(UART_HandleTypeDef* huart)
 {
-	// Init receive operation
-	s_recv_state = WAIT_HEAD;
-	HAL_UART_Receive_IT(huart, &s_recv_package.head, 1);
+	proto_parser_reset(&s_parser);
+	HAL_UART_Receive_IT(huart, &s_rx_byte, 1);
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart)
 {
-	switch (s_recv_state) {
-		case WAIT_HEAD:
-			if (s_recv_package.head == PROTOCOL_START_CODE) {
-				s_recv_state = CHECK_CMD;
-				HAL_UART_Receive_IT(huart, &s_recv_package.cmd, 1);
-			} else {
-				HAL_UART_Receive_IT(huart, &s_recv_package.head, 1);
-			}
-			break;
-		case CHECK_CMD:
-			if ((s_recv_package.cmd & ~0x03) != 0) {
-				s_recv_state = WAIT_HEAD;
-				HAL_UART_Receive_IT(huart, &s_recv_package.head, 1);
-			} else {
-				s_recv_state = CHECK_CRC;
-				/* Receive all remaining bytes
-				 * id: 1 byte
-				 * comd: 1 byte
-				 * body: PROTOCOL_LEN * 4 (float 32 bit)
-				 * crc: 2 byte
-				 */
-				HAL_UART_Receive_IT(huart, 
-						&s_recv_package.id, 
-						1 + 1 + (4 * PROTOCOL_LEN) + 2);
-			}
-			break;
-		case CHECK_CRC:
-			s_protocol_task_wake = pdFALSE;
-			/* Wake the task to process this data */
-			xQueueOverwriteFromISR(g_protocol_queue, &s_recv_package, &s_protocol_task_wake);
-			if (s_protocol_task_wake == pdTRUE) 
-				portYIELD_FROM_ISR((BaseType_t)NULL);
-		default:
-			s_recv_state = WAIT_HEAD;
-			HAL_UART_Receive_IT(huart, &s_recv_package.head, 1);
-			break;
-	}
+	BaseType_t wake = pdFALSE;
+	protocol_rx_t rx;
+
+	rx.result = proto_parser_push(&s_parser, s_rx_byte, &rx.msg);
+	HAL_UART_Receive_IT(huart, &s_rx_byte, 1);
+	if (rx.result != PROTO_NONE)
+		xQueueSendFromISR(g_protocol_queue, &rx, &wake);
+	portYIELD_FROM_ISR(wake);
+}
+
+/* Framing, noise or overrun error: HAL aborted the reception, restart it.
+ * The package in progress is lost; the master resends it after its timeout. */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart)
+{
+	if (huart->RxState == HAL_UART_STATE_READY)
+		protocol_receive_init(huart);
 }
 
 /* USER CODE END 1 */
