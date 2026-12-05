@@ -58,9 +58,11 @@ int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1, float v1);
  * The law is singular at r_e = 0: for r_e <= eps_r it is switched off
  * (v_c = 0) and only the heading is corrected, w_c = -ka theta_e, until
  * |theta_e| < eps_theta. Returns 1 when both are within tolerance.
- * w_max > 0 clamps |w_c| (guard: near r_e = 0 the law asks up to
+ * w_max > 0 limits |w_c| (guard: near r_e = 0 the law asks up to
  * 2 (pi + 1) kr + ka ~ 12 rad/s whatever r_e is; a full opposite duty spin
- * from rest browns out the robot); w_max <= 0: no clamp. */
+ * from rest browns out the robot). v_c and w_c are scaled by the same
+ * s = w_max / |w_c| <= 1: same path curvature, dV/dt scaled by s, so the
+ * Lyapunov argument holds; w_max <= 0: no limit. */
 int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka,
 		float eps_r, float eps_theta, float w_max, ctrl_vel_t *out, ctrl_err_t *err);
 

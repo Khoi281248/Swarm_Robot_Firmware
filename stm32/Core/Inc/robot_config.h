@@ -95,8 +95,14 @@
  * heading is then corrected until it is within POSE_EPS_THETA. */
 #define POSE_KR			2.0f
 #define POSE_KA			4.0f
-#define POSE_EPS_R		0.005f		/* m, = eps_p of the formation */
-#define POSE_EPS_THETA		0.06f		/* rad */
+/* HOLD -> ALIGN (latched, r_e is then ignored): r_e <= POSE_EPS_R, or
+ * r_e <= POSE_NEAR_R for POSE_NEAR_S. The fallback is needed: near the goal
+ * v_c = kr r_e gives a wheel speed of kr r_e / r_wheel, 0.24 rad/s at 2 mm,
+ * below WHEEL_W_STOP, so the motors stop before r_e reaches 2 mm. */
+#define POSE_EPS_R		0.002f		/* m */
+#define POSE_NEAR_R		0.005f		/* m, = eps_p of the formation */
+#define POSE_NEAR_S		1.0f		/* s */
+#define POSE_EPS_THETA		0.06f		/* rad, ALIGN -> DONE (motors off) */
 /* Guard: |w_c| of the pose law. Near r_e = 0 the polar law asks up to
  * ~12 rad/s; from rest that is full opposite duty on both motors, which
  * browned out the robot (floor test 2026-12-05). */

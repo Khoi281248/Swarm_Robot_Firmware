@@ -89,8 +89,14 @@ int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka
 		out->v = -kr * e.re * ca;
 		out->omega = (e.phie - sa) * kr * ca - ka * sa;
 	}
-	if (w_max > 0.0f)
-		out->omega = ctrl_clamp(out->omega, w_max);
+	/* guard: scale v and w together, the curvature w / v of the path stays
+	 * (clipping w alone made the robot circle the goal) and so does the sign
+	 * of dV/dt: the kinematics are linear in (v, w), dV/dt scales by s > 0 */
+	if (w_max > 0.0f && fabsf(out->omega) > w_max) {
+		float s = w_max / fabsf(out->omega);
+		out->v *= s;
+		out->omega *= s;
+	}
 	if (err)
 		*err = e;
 	return done;

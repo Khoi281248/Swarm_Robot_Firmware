@@ -4,8 +4,20 @@
  * reference and the goal (report, section "interpolation").
  *
  *   new goal --> [TURN] --> TRACK (spline) --> HOLD (pose stabilization)
+ *            --> ALIGN (turn on the spot) --> DONE (motors off)
  *
+ *   HOLD runs the polar law until r_e <= POSE_EPS_R (or <= POSE_NEAR_R for
+ *   POSE_NEAR_S); ALIGN then ignores the position and only turns, with a
+ *   heading reference ramped at TRAJ_TURN_W, until |theta_e| < POSE_EPS_THETA;
+ *   DONE switches the controller off. Every step is latched: no return to an
+ *   earlier one without a new goal.
  *   STABILIZE_AT_POINT goes straight to HOLD.
+ *   HOLD and the virtual robot: the polar law drives phi_e -> 0, i.e. it
+ *   approaches the goal from in front of it, backwards. A robot behind the
+ *   goal (x_e < 0 in the goal frame, where every tracking segment ends) sits
+ *   at phi_e = +-pi, where phi_e jumps and w_c = -+2 pi kr (~6 rad/s). There
+ *   the law runs on the virtual robot (heading + pi, goal heading + pi): it
+ *   sees phi~_e ~ 0 and drives forward. The side is chosen once, on entry.
  *   Reverse driving (report, "Bám quỹ đạo khi robot lùi"): a GO_TO_POINT_EXACT
  *   goal behind the robot with v < 0 is planned for the virtual robot,
  *   heading + pi and speed -v > 0. The spline tangents m = v (cos, sin) are
@@ -99,11 +111,41 @@ static float spline_peak_wheel_speed(const traj_t *tr)
 	return peak;
 }
 
-static void hold(traj_t *tr, float x, float y, float theta)
+/* Pose stabilization at (x, y, theta) from the robot position (xc, yc) */
+static void hold(traj_t *tr, float x, float y, float theta, float xc, float yc)
 {
+	/* x_e of the robot in the goal frame; < 0: behind, use the virtual robot */
+	int rev = cosf(theta) * (xc - x) + sinf(theta) * (yc - y) < 0.0f;
+
 	tr->phase = TRAJ_HOLD;
-	tr->reverse = 0;	/* the polar law drives both ways by itself */
-	tr->ref = (traj_ref_t){ .cmd = STABILIZE_AT_POINT, .x = x, .y = y, .theta = theta };
+	tr->hold_x = x;
+	tr->hold_y = y;
+	tr->hold_theta = theta;
+	tr->near_t = 0.0f;
+	tr->reverse = (uint8_t)rev;
+	tr->ref = (traj_ref_t){ .cmd = STABILIZE_AT_POINT, .reverse = (uint8_t)rev,
+		.x = x, .y = y, .theta = heading(theta, rev) };
+}
+
+/* Start turning on the spot from thetac to the final heading (real robot) */
+static void align(traj_t *tr, float xc, float yc, float thetac)
+{
+	tr->phase = TRAJ_ALIGN;
+	tr->reverse = 0;
+	tr->turn_end = thetac + wrap_pi(tr->hold_theta - thetac);
+	tr->turn_t = 0.0f;
+	tr->ref = (traj_ref_t){ .cmd = CMD_TURN, .x = xc, .y = yc, .theta = thetac };
+}
+
+/* Move the heading reference towards turn_end at TRAJ_TURN_W */
+static void turn_ramp(traj_t *tr, float step)
+{
+	float left = tr->turn_end - tr->ref.theta;
+	float d = fmaxf(-TRAJ_TURN_W * step, fminf(TRAJ_TURN_W * step, left));
+
+	tr->ref.theta += d;
+	tr->ref.omega = d / step;
+	tr->turn_t += step;
 }
 
 static void stand(traj_t *tr, traj_phase_t phase)
@@ -125,7 +167,7 @@ static void plan_segment(traj_t *tr, float x, float y, float theta, float speed,
 	int exact = (g->cmd == GO_TO_POINT_EXACT);
 
 	if (dist < TRAJ_NEAR_M) {
-		hold(tr, g->x, g->y, exact ? g->theta : heading(theta, rev));
+		hold(tr, g->x, g->y, exact ? g->theta : heading(theta, rev), x, y);
 		return;
 	}
 	float bearing = atan2f(dy, dx);
@@ -163,7 +205,7 @@ static void new_goal(traj_t *tr, float xc, float yc, float thetac)
 	const traj_goal_t *g = &tr->goal;
 
 	if (g->cmd == STABILIZE_AT_POINT) {
-		hold(tr, g->x, g->y, g->theta);
+		hold(tr, g->x, g->y, g->theta, xc, yc);
 		return;
 	}
 	if (g->cmd != GO_TO_POINT_EXACT && g->cmd != GO_TO_POINT_FAST) {
@@ -223,12 +265,8 @@ void traj_update(traj_t *tr, const traj_goal_t *goal,
 	switch (tr->phase) {
 	case TRAJ_TURN: {
 		float th = heading(thetac, tr->reverse);
-		float left = tr->turn_end - tr->ref.theta;
-		float d = fmaxf(-TRAJ_TURN_W * step, fminf(TRAJ_TURN_W * step, left));
 
-		tr->ref.theta += d;
-		tr->ref.omega = d / step;
-		tr->turn_t += step;
+		turn_ramp(tr, step);
 		if (fabsf(wrap_pi(tr->turn_end - th)) < 0.15f)
 			plan_segment(tr, xc, yc, th, 0.0f, tr->reverse);
 		else if (tr->turn_t > TRAJ_TURN_TIMEOUT)
@@ -244,11 +282,26 @@ void traj_update(traj_t *tr, const traj_goal_t *goal,
 		}
 		tr->t += step;
 		if (tr->t >= tr->dt)
-			hold(tr, tr->p1[0], tr->p1[1], tr->theta_end);
+			hold(tr, tr->p1[0], tr->p1[1], tr->theta_end, xc, yc);
 		else
 			spline_reference(tr, tr->t);
 		break;
 	}
+	case TRAJ_HOLD: {
+		float r = hypotf(xc - tr->hold_x, yc - tr->hold_y);
+
+		tr->near_t = (r <= POSE_NEAR_R) ? tr->near_t + step : 0.0f;
+		if (r <= POSE_EPS_R || tr->near_t >= POSE_NEAR_S)
+			align(tr, xc, yc, thetac);
+		break;
+	}
+	case TRAJ_ALIGN:
+		turn_ramp(tr, step);
+		if (fabsf(wrap_pi(tr->hold_theta - thetac)) < POSE_EPS_THETA)
+			stand(tr, TRAJ_DONE);
+		else if (tr->turn_t > TRAJ_TURN_TIMEOUT)
+			stand(tr, TRAJ_FAULT);
+		break;
 	default:
 		break;
 	}

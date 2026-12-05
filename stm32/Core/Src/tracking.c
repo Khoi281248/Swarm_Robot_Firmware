@@ -17,7 +17,6 @@
 
 /* error posture, kept global for debugging (read with gdb) */
 volatile float xe, ye, thetae;
-volatile uint8_t pose_done;	/* STABILIZE_AT_POINT reached within tolerance */
 
 static void tracking_task(void *arg);
 
@@ -43,9 +42,9 @@ static ctrl_vel_t control(uint8_t cmd, uint8_t reverse, const ctrl_pose_t *ref,
 		out = ctrl_tracking(ref, v_r, omega_r, &c, TRACK_KX, TRACK_KY,
 				TRACK_KTH, &err);
 		break;
-	case STABILIZE_AT_POINT:
-		reverse = 0;
-		pose_done = (uint8_t)ctrl_pose(ref, cur, POSE_KR, POSE_KA,
+	case STABILIZE_AT_POINT:	/* reverse: goal behind, see trajectory.c */
+		/* HOLD -> ALIGN -> DONE is switched in trajectory.c */
+		(void)ctrl_pose(ref, &c, POSE_KR, POSE_KA,
 				POSE_EPS_R, POSE_EPS_THETA, POSE_W_MAX, &out, &err);
 		break;
 	case CMD_TURN:

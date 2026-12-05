@@ -15,7 +15,6 @@
 
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "control_law.h"
 #include "hardware_protocol.h"
@@ -78,9 +77,8 @@ static ctrl_vel_t firmware_command(const traj_ref_t *ref, const ctrl_pose_t *cur
 		o = ctrl_tracking(&r, ref->v, ref->omega, &c, TRACK_KX, TRACK_KY, TRACK_KTH, NULL);
 		break;
 	case STABILIZE_AT_POINT:
-		ctrl_pose(&r, cur, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, POSE_W_MAX, &o, NULL);
-		o.omega = ctrl_clamp(o.omega, CMD_W_MAX);
-		return o;
+		ctrl_pose(&r, &c, POSE_KR, POSE_KA, POSE_EPS_R, POSE_EPS_THETA, POSE_W_MAX, &o, NULL);
+		break;
 	case CMD_TURN:
 		o.omega = ref->omega + TURN_GAIN * ctrl_wrap_pi(r.theta - c.theta);
 		break;
@@ -89,6 +87,17 @@ static ctrl_vel_t firmware_command(const traj_ref_t *ref, const ctrl_pose_t *cur
 	}
 	o.omega = ctrl_clamp(o.omega, CMD_W_MAX);
 	return ref->reverse ? ctrl_reverse_vel(o) : o;
+}
+
+/* Wheel speed control: setpoints below WHEEL_W_STOP switch the motor off */
+static ctrl_vel_t with_deadband(ctrl_vel_t u)
+{
+	float wr = (u.v + R_CHASSIS * u.omega) / WHEEL_RADIUS;
+	float wl = (u.v - R_CHASSIS * u.omega) / WHEEL_RADIUS;
+
+	wr = fabsf(wr) < WHEEL_W_STOP ? 0.0f : wr;
+	wl = fabsf(wl) < WHEEL_W_STOP ? 0.0f : wl;
+	return (ctrl_vel_t){ WHEEL_RADIUS * (wr + wl) / 2, WHEEL_RADIUS * (wr - wl) / (2 * R_CHASSIS) };
 }
 
 /* Goal -> interpolation -> tracking / pose -> unicycle, at CONTROL_PERIOD_S.
@@ -263,6 +272,55 @@ static void run_sim(void)
 		printf("stabilize: end (%.4f %.4f %.3f)\n", p.x, p.y, p.theta);
 		CHECK(dist(p, g.x, g.y) < 0.006f && fabsf(ctrl_wrap_pi(p.theta - 1.0f)) < 0.07f,
 				"stabilize goal not reached");
+	}
+
+	/* 7b. Hold from behind the goal, as at the end of every tracking segment
+	 * on the floor (robot lags 3..6 cm, offset sideways, heading off): must
+	 * approach forward and never turn around (old: a full turn, 6.2 rad).
+	 * A sideways offset >= the lag swings the heading out and back; with the
+	 * curvature-preserving w limit it stays within pi / 2 */
+	{
+		const float lag[] = { 0.03f, 0.06f }, side[] = { -0.04f, -0.01f, 0.0f, 0.01f, 0.04f };
+		const float dth[] = { -0.5f, 0.0f, 0.5f };
+		float worst_dev = 0, worst_t = 0, worst_r = 0, worst_th = 0;
+		int n = 0, conv = 0, by_eps = 0;
+		for (unsigned i = 0; i < 2; i++)
+			for (unsigned j = 0; j < 5; j++)
+				for (unsigned k = 0; k < 3; k++) {
+					const float thr = 2.7f, c = cosf(thr), sn = sinf(thr);
+					traj_goal_t g = { STABILIZE_AT_POINT, 0.1f, 0.25f, thr, 0 };
+					ctrl_pose_t p = { g.x - c * lag[i] - sn * side[j],
+						g.y - sn * lag[i] + c * side[j], thr + dth[k] };
+					traj_t tr;
+					float dev = 0, t;
+					traj_init(&tr);
+					int eps_hit = 0;
+					for (t = 0; t < 10.0f && tr.phase != TRAJ_DONE; t += CONTROL_PERIOD_S) {
+						traj_update(&tr, &g, p.x, p.y, p.theta, CONTROL_PERIOD_S);
+						if (tr.phase == TRAJ_ALIGN && tr.turn_t == 0.0f)
+							eps_hit = dist(p, g.x, g.y) <= POSE_EPS_R;
+						ctrl_vel_t u = with_deadband(firmware_command(&tr.ref, &p));
+						unicycle(&p, u, CONTROL_PERIOD_S);
+						/* unwrapped: a turn around counts as > pi */
+						dev = fmaxf(dev, fabsf(p.theta - thr));
+					}
+					n++;
+					by_eps += eps_hit;
+					conv += tr.phase == TRAJ_DONE;
+					worst_r = fmaxf(worst_r, dist(p, g.x, g.y));
+					worst_th = fmaxf(worst_th, fabsf(ctrl_wrap_pi(p.theta - thr)));
+					worst_dev = fmaxf(worst_dev, dev);
+					worst_t = fmaxf(worst_t, t);
+				}
+		printf("hold behind goal (wheel dead band %.1f rad/s): %d starts, DONE %d "
+				"(r_e <= %.0f mm: %d, %.1f s fallback: %d), slowest %.2f s, "
+				"largest heading deviation %.2f rad, end error <= %.1f mm / %.3f rad\n",
+				WHEEL_W_STOP, n, conv, POSE_EPS_R * 1e3f, by_eps, POSE_NEAR_S,
+				conv - by_eps, worst_t, worst_dev, worst_r * 1e3f, worst_th);
+		CHECK(conv == n, "%d hold starts did not reach DONE", n - conv);
+		CHECK(worst_r <= POSE_NEAR_R + 1e-4f && worst_th < POSE_EPS_THETA,
+				"hold end pose out of tolerance");
+		CHECK(worst_dev < CTRL_PI / 2, "hold turns around (%.2f rad off the goal heading)", worst_dev);
 	}
 
 	/* 8. Reverse mapping identities */
