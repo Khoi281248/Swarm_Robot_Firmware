@@ -27,7 +27,6 @@ typedef struct {
 
 typedef enum {
 	TRAJ_IDLE = 0,		/* stand still */
-	TRAJ_TURN,		/* rotate on the spot towards the goal */
 	TRAJ_TRACK,		/* follow the Hermite spline */
 	TRAJ_HOLD,		/* polar pose law towards the final position */
 	TRAJ_ALIGN,		/* r_e reached: turn on the spot to the final heading */
@@ -43,8 +42,8 @@ typedef struct {
 	float p0[2], m0[2], p1[2], m1[2], dt, t;
 	float theta_end;	/* real heading at the goal (for HOLD) */
 	uint8_t reverse;	/* current segment / turn is driven backwards */
-	float turn_end;		/* TURN / ALIGN: final (virtual) heading */
-	float turn_t;		/* TURN / ALIGN: time spent */
+	float turn_end;		/* ALIGN: final heading */
+	float turn_t;		/* ALIGN: time spent */
 	float hold_x, hold_y;	/* HOLD / ALIGN: final position */
 	float hold_theta;	/* HOLD / ALIGN: final real heading */
 	float near_t;		/* HOLD: time spent within POSE_NEAR_R */

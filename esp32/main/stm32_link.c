@@ -9,10 +9,13 @@
  * transaction has a new 16 bit ID; a resend (timeout, BAD_CRC, BROKEN_FIRM)
  * keeps it, UNKNOWN_CMD is not resent (protocol_master.c).
  *
- * Target ROBOT_CMD_FORMATION: the potential field is integrated here,
- *   p[k+1] = p[k] + dt v(p[k]),  dt = link period (stable for dt < 1 / ka),
- * starting from the measured position, and p[k+1] is sent with
- * GO_TO_POINT_FAST. Within eps_p of the goal STABILIZE_AT_POINT is sent.
+ * Target ROBOT_CMD_GOAL (the final goal from the server): every link period
+ * one step of the potential field from the measured position p,
+ *   p_cmd = p + T_h v(p),  T_h = APF_LOOKAHEAD_S (~10 cm at vmax),
+ * not past the goal, is sent with GO_TO_POINT_FAST; the STM32 interpolates
+ * to it from its current reference (backwards when it is behind). Within APF_STAB_R of the goal
+ * STABILIZE_AT_POINT is sent (goal heading), until the robot is more than
+ * APF_STAB_LEAVE away or the goal changes.
  */
 
 #include <math.h>
@@ -32,7 +35,9 @@
 #define LINK_RX_PIN	5
 #define LINK_RX_BUF	512
 /* APF point further than this from the robot: restart from the robot */
-#define APF_RESYNC_M	0.05f
+#define APF_LOOKAHEAD_S	0.5f	/* s, look-ahead of the commanded point */
+#define APF_STAB_R	0.03f	/* m, switch to STABILIZE_AT_POINT */
+#define APF_STAB_LEAVE	0.08f	/* m, back to the field (hysteresis) */
 
 static const char *TAG = "stm32_link";
 
@@ -88,40 +93,43 @@ static uint32_t io_now_ms(void *ctx)
 
 static const proto_master_io_t s_io = { io_write, io_read_byte, io_now_ms, NULL };
 
-/* ---- swarm formation ---- */
+/* ---- goal: potential field, then pose stabilization ---- */
 typedef struct {
-	bool active;
-	apf_vec_t p;		/* point of the potential field */
-	float theta;
+	bool stab;		/* STABILIZE_AT_POINT sent for goal (gx, gy, gth) */
+	float gx, gy, gth;
 } formation_t;
 
-/* Command for the STM32 from a FORMATION target and the measured state */
-static uint8_t formation_command(formation_t *f, const robot_target_msg_t *t,
+/* Command for the STM32 from the goal and the measured state */
+static uint8_t goal_command(formation_t *f, const robot_target_msg_t *t,
 		const robot_state_msg_t *st, float body[PROTO_BODY_WORDS])
 {
-	apf_param_t prm = APF_PARAM_DEFAULT;
+	const apf_param_t prm = APF_PARAM_DEFAULT;
 	apf_vec_t goal = { t->x, t->y };
 	apf_vec_t me = { st->x, st->y };
 	apf_vec_t nb[ROBOT_MAX_NEIGHBOURS];
+	float d = hypotf(me.x - goal.x, me.y - goal.y);
 
-	prm.dt = CONFIG_SWARM_LINK_PERIOD_MS / 1000.0f;
-	if (hypotf(me.x - goal.x, me.y - goal.y) <= APF_EPS_P) {
-		f->active = false;
+	if (f->stab && (t->x != f->gx || t->y != f->gy || t->theta != f->gth
+			|| d > APF_STAB_LEAVE))
+		f->stab = false;
+	if (f->stab || d <= APF_STAB_R) {
+		f->stab = true;
+		f->gx = t->x;
+		f->gy = t->y;
+		f->gth = t->theta;
 		body[0] = goal.x;
 		body[1] = goal.y;
 		body[2] = t->theta;
 		return STABILIZE_AT_POINT;
 	}
-	if (!f->active || hypotf(f->p.x - me.x, f->p.y - me.y) > APF_RESYNC_M) {
-		f->p = me;
-		f->theta = st->theta;
-		f->active = true;
-	}
 	for (int i = 0; i < t->n_neighbours; i++)
 		nb[i] = (apf_vec_t){ t->neighbours[i][0], t->neighbours[i][1] };
-	apf_step(&prm, &f->p, &f->theta, goal, t->theta, nb, t->n_neighbours);
-	body[0] = f->p.x;
-	body[1] = f->p.y;
+	apf_vec_t v = apf_velocity(&prm, me, goal, nb, t->n_neighbours);
+	float step = hypotf(v.x, v.y) * APF_LOOKAHEAD_S;
+	float k = (step > d && step > 0.0f) ? d / step : 1.0f;	/* not past the goal */
+	body[0] = me.x + k * APF_LOOKAHEAD_S * v.x;
+	body[1] = me.y + k * APF_LOOKAHEAD_S * v.y;
+	body[2] = atan2f(v.y, v.x);
 	return GO_TO_POINT_FAST;
 }
 
@@ -140,15 +148,11 @@ static void link_task(void *arg)
 		float body[PROTO_BODY_WORDS] = { 0 };
 		uint8_t cmd;
 
-		if (target.cmd == ROBOT_CMD_FORMATION && state.link_ok) {
-			cmd = formation_command(&formation, &target, &state, body);
+		if (target.cmd == ROBOT_CMD_GOAL && state.link_ok) {
+			cmd = goal_command(&formation, &target, &state, body);
 		} else {
-			formation.active = false;
-			cmd = (target.cmd == ROBOT_CMD_FORMATION) ? CMD_STOP : target.cmd;
-			body[0] = target.x;
-			body[1] = target.y;
-			body[2] = target.theta;
-			body[3] = target.v;
+			formation.stab = false;
+			cmd = CMD_STOP;
 		}
 		if (cmd != logged_cmd) {
 			ESP_LOGI(TAG, "command %u: %.3f %.3f %.3f %.3f", cmd,

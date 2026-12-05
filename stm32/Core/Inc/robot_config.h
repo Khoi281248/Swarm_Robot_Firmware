@@ -136,11 +136,13 @@
 #define TRAJ_V_NOM		0.2f
 #define TRAJ_V_END		0.02f		/* m/s, smallest end point speed */
 #define TRAJ_T_MIN		0.5f		/* s, shortest segment */
-#define TRAJ_NEAR_M		0.03f		/* closer goals: stabilize directly */
+#define TRAJ_NEAR_M		0.03f		/* closer EXACT goals: stabilize directly */
+/* Closer FAST goals: stabilize directly. Small, since the ESP32 sends the next
+ * point of the potential field every link period, only a few cm ahead */
+#define TRAJ_NEAR_FAST_M	0.005f
 #define TRAJ_WHEEL_W_MAX	(0.8f * WHEEL_W_MAX)	/* margin for the feedback */
 #define TRAJ_OMEGA_MAX		3.0f		/* rad/s */
-#define TRAJ_TURN_ABOVE		0.8f		/* rad, turn on the spot first */
-#define TRAJ_TURN_W		1.5f		/* rad/s */
+#define TRAJ_TURN_W		1.5f		/* rad/s, ALIGN */
 #define TRAJ_TURN_TIMEOUT	8.0f		/* s */
 #define TRAJ_ABORT_M		0.25f		/* position error that stops the robot */
 #define TURN_GAIN		4.0f		/* 1/s, heading feedback while turning */

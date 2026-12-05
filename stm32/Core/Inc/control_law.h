@@ -46,9 +46,9 @@ ctrl_vel_t ctrl_tracking(const ctrl_pose_t *ref, float v_r, float omega_r,
 ctrl_pose_t ctrl_reverse_pose(const ctrl_pose_t *p);
 ctrl_vel_t ctrl_reverse_vel(ctrl_vel_t v);
 
-/* (x_{k+1} - x_k) cos(theta_k) + (y_{k+1} - y_k) sin(theta_k) < 0 and
- * v_{k+1} < 0: the target is behind and must be reached backwards */
-int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1, float v1);
+/* (x_{k+1} - x_k) cos(theta_k) + (y_{k+1} - y_k) sin(theta_k) < 0: the
+ * target is behind the robot and is reached backwards */
+int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1);
 
 /* Polar pose stabilization towards ref:
  *   p_e = R(theta_r) (p_c - p_r), r_e, phi_e = atan2(y_e, x_e),

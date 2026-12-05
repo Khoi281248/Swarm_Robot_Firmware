@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Minimal swarm server: stores robot states and the target of each robot.
 
-  POST /robot/<mac>    state as JSON        -> "<cmd> <x> <y> <theta> <v>"
-  PUT  /target/<mac>   "<cmd> x y theta v"  set the target of one robot
-  PUT  /formation      "cx cy R"            circle formation of all known robots
+  POST /robot/<mac>    state as JSON        -> "0" or "1 x y theta n x1 y1 ..."
+  PUT  /target/<mac>   "x y theta"          final goal of one robot
+                       "stop"               stand still
+  PUT  /formation      "cx cy R"            goals on a circle for all known robots
   PUT  /obstacles      "x1 y1 x2 y2 ..."    static obstacles (empty body: none)
   GET  /robots                              all states, targets, obstacles as JSON
   GET  /                                    web GUI (gui.html): map, targets, obstacles
 
-cmd: 0 idle, 1 go to point exact, 2 go to point fast, 3 stabilize at point,
-4 formation: x y theta is the robot's goal, the ESP32 runs the potential field
-  itself; the answer then ends with "<n> <x1> <y1> ... <xn> <yn>", the last
-  positions of the other robots and the static obstacles (report, "Trường thế").
+The server only knows each robot's final goal. The answer to a robot is "0"
+(stand still) or "1 <x> <y> <theta> <n> <x1> <y1> ... <xn> <yn>": the goal,
+then the last positions of the other robots and the static obstacles. The
+ESP32 runs the potential field (report, "Trường thế") and chooses the motion
+commands for the STM32 itself (go to point fast, stabilize at point).
 """
 
 import argparse
@@ -21,14 +23,12 @@ import os
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-IDLE = (0, 0.0, 0.0, 0.0, 0.0)
-FORMATION = 4
 GUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui.html")
 STATE_MAX_AGE = 1.0     # s, older robot states are not sent as neighbours
 MAX_NEIGHBOURS = 12     # ROBOT_MAX_NEIGHBOURS of the ESP32
 states = {}
+targets = {}            # mac -> (x, y, theta) final goal; absent: stand still
 obstacles = []          # [(x, y)], sent as fixed neighbours
-targets = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,15 +59,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._reply(400)
         states[robot] = dict(state, time=time.time())
-        target = targets.get(robot, IDLE)
-        answer = " ".join(map(str, target))
-        if target[0] == FORMATION:
-            now = time.time()
-            others = [(s["x"], s["y"]) for r, s in states.items()
-                      if r != robot and now - s["time"] < STATE_MAX_AGE]
-            others = (obstacles + others)[:MAX_NEIGHBOURS]
-            answer += f" {len(others)} " + " ".join(f"{x} {y}" for x, y in others)
-        self._reply(200, answer)
+        goal = targets.get(robot)
+        if goal is None:
+            return self._reply(200, "0")
+        now = time.time()
+        others = [(s["x"], s["y"]) for r, s in states.items()
+                  if r != robot and now - s["time"] < STATE_MAX_AGE]
+        others = (obstacles + others)[:MAX_NEIGHBOURS]
+        answer = "1 " + " ".join(map(str, goal))
+        answer += f" {len(others)} " + " ".join(f"{x} {y}" for x, y in others)
+        self._reply(200, answer.strip())
 
     def do_PUT(self):
         body = self._body()
@@ -78,14 +79,17 @@ class Handler(BaseHTTPRequestHandler):
         robot = self._robot("/target/")
         if not robot:
             return self._reply(404)
+        text = body.decode(errors="replace").strip()
+        if text.lower() == "stop":
+            targets.pop(robot, None)
+            return self._reply(200)
         try:
-            cmd, *pose = body.split()
-            cmd, pose = int(cmd), [float(v) for v in pose]
-            if cmd not in range(5) or len(pose) != 4 or not all(map(math.isfinite, pose)):
+            goal = tuple(float(v) for v in text.split())
+            if len(goal) != 3 or not all(map(math.isfinite, goal)):
                 raise ValueError
         except ValueError:
-            return self._reply(400)
-        targets[robot] = (cmd, *pose)
+            return self._reply(400, 'expected "x y theta" or "stop"')
+        targets[robot] = goal
         self._reply(200)
 
     def _obstacles(self, body):
@@ -108,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         robots = sorted(states)
         for k, robot in enumerate(robots):
             a = 2 * math.pi * k / len(robots)
-            targets[robot] = (FORMATION, cx + radius * math.cos(a), cy + radius * math.sin(a), 0.0, 0.0)
+            targets[robot] = (cx + radius * math.cos(a), cy + radius * math.sin(a), 0.0)
         self._reply(200, f"{len(robots)} robots")
 
     def do_GET(self):

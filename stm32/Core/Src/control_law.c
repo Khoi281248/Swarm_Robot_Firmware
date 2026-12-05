@@ -46,11 +46,11 @@ ctrl_vel_t ctrl_reverse_vel(ctrl_vel_t v)
 	return (ctrl_vel_t){ -v.v, v.omega };
 }
 
-int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1, float v1)
+int ctrl_need_reverse(const ctrl_pose_t *from, float x1, float y1)
 {
 	float along = (x1 - from->x) * cosf(from->theta) + (y1 - from->y) * sinf(from->theta);
 
-	return along < 0.0f && v1 < 0.0f;
+	return along < 0.0f;
 }
 
 float ctrl_clamp(float a, float m)

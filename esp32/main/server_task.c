@@ -10,7 +10,8 @@
  *
  * HTTP API (see server/swarm_server.py):
  *   POST /robot/<mac>   {"x":..,"y":..,"theta":..,"v":..,"link":0|1}
- *   200                 "<cmd> <x> <y> <theta> <v>"
+ *   200                 "0" (idle) or "1 <x> <y> <theta> <n> <x1> <y1> ..."
+ *                       (final goal, then other robots and obstacles)
  */
 
 #include <stdio.h>
@@ -32,22 +33,23 @@
 
 static const char *TAG = "server";
 
-/* "<cmd> <x> <y> <theta> <v> [<n> <x1> <y1> ... <xn> <yn>]", the neighbour
- * list only for ROBOT_CMD_FORMATION */
+/* "0" or "1 <x> <y> <theta> [<n> <x1> <y1> ... <xn> <yn>]" */
 static bool parse_target(const char *s, robot_target_msg_t *target)
 {
 	unsigned cmd;
 	int used = 0;
 
 	memset(target, 0, sizeof(*target));
-	if (sscanf(s, "%u %f %f %f %f%n", &cmd, &target->x, &target->y,
-			&target->theta, &target->v, &used) != 5)
+	if (sscanf(s, "%u%n", &cmd, &used) != 1)
 		return false;
-	if (cmd > STABILIZE_AT_POINT && cmd != ROBOT_CMD_FORMATION)
-		return false;
-	target->cmd = (uint8_t)cmd;
-	if (cmd != ROBOT_CMD_FORMATION)
+	if (cmd == ROBOT_CMD_IDLE)
 		return true;
+	if (cmd != ROBOT_CMD_GOAL)
+		return false;
+	s += used;
+	if (sscanf(s, "%f %f %f%n", &target->x, &target->y, &target->theta, &used) != 3)
+		return false;
+	target->cmd = ROBOT_CMD_GOAL;
 
 	unsigned n;
 	int k;

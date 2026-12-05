@@ -227,7 +227,7 @@ static void run_sim(void)
 		CHECK(!rev && mn > -1e-3f, "forward goal drove backwards");
 	}
 
-	/* 4. Reverse: goal behind the robot with v < 0 (report sec. reverse) */
+	/* 4. Reverse: goal behind the robot (report sec. reverse) */
 	{
 		FILE *log = fopen("reverse_log.txt", "w");
 		traj_goal_t g = { GO_TO_POINT_EXACT, -0.4f, 0.1f, 0.0f, -0.1f };
@@ -242,23 +242,115 @@ static void run_sim(void)
 				"reverse goal not reached");
 	}
 
-	/* 5. Goal behind but v >= 0: no reverse (turn on the spot, then forward) */
+	/* 5. Goal behind, v >= 0: reverse as well, the direction is from the
+	 * geometry only (no turn on the spot) */
 	{
-		traj_goal_t g = { GO_TO_POINT_EXACT, -0.4f, 0.1f, CTRL_PI, 0.1f };
-		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 12.0f, &mn, &mx, &rev, NULL);
-		printf("behind, v>0: end (%.4f %.4f %.3f) reverse %d min v %.3f\n",
-				p.x, p.y, p.theta, rev, mn);
-		CHECK(!rev, "reverse used although v_{k+1} >= 0");
-		CHECK(dist(p, g.x, g.y) < 0.006f, "goal not reached");
+		traj_goal_t g = { GO_TO_POINT_EXACT, -0.4f, 0.1f, 0.0f, 0.1f };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
+		printf("behind, v>0: end (%.4f %.4f %.3f) reverse %d max v %.3f\n",
+				p.x, p.y, p.theta, rev, mx);
+		CHECK(rev && mx < 1e-3f, "goal behind not reached backwards");
+		CHECK(dist(p, g.x, g.y) < 0.006f && fabsf(ctrl_wrap_pi(p.theta - g.theta)) < 0.07f,
+				"goal not reached");
 	}
 
-	/* 6. v < 0 but the goal is in front: no reverse */
+	/* 6. v < 0 but the goal is in front: forwards */
 	{
 		traj_goal_t g = { GO_TO_POINT_EXACT, 0.4f, 0.0f, 0.0f, -0.1f };
 		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
 		printf("front, v<0: end (%.4f %.4f %.3f) reverse %d\n", p.x, p.y, p.theta, rev);
 		CHECK(!rev, "reverse used although the goal is in front");
 		CHECK(dist(p, g.x, g.y) < 0.006f, "goal not reached");
+	}
+
+	/* 6b. Goal 80 deg to the side: tracked at once, no turn on the spot, so
+	 * the robot moves from the first periods on */
+	{
+		traj_goal_t g = { GO_TO_POINT_FAST, 0.05f, 0.3f, 0, 0 };
+		traj_t tr;
+		ctrl_pose_t p = { 0, 0, 0 };
+		float moved_at = -1, t;
+		traj_init(&tr);
+		for (t = 0; t < 8.0f; t += CONTROL_PERIOD_S) {
+			traj_update(&tr, &g, p.x, p.y, p.theta, CONTROL_PERIOD_S);
+			ctrl_vel_t u = firmware_command(&tr.ref, &p);
+			if (moved_at < 0 && fabsf(u.v) > 1e-3f)
+				moved_at = t;
+			unicycle(&p, u, CONTROL_PERIOD_S);
+		}
+		printf("side goal: moving after %.3f s, end (%.4f %.4f %.3f)\n",
+				moved_at, p.x, p.y, p.theta);
+		CHECK(moved_at >= 0 && moved_at < 0.05f, "robot turned on the spot first");
+		CHECK(dist(p, g.x, g.y) < 0.006f, "side goal not reached");
+	}
+
+	/* 6c. FAST goal behind: backwards, end heading = direction of travel - pi */
+	{
+		traj_goal_t g = { GO_TO_POINT_FAST, -0.3f, -0.1f, 0, 0 };
+		ctrl_pose_t p = closed_loop((ctrl_pose_t){ 0, 0, 0 }, &g, 8.0f, &mn, &mx, &rev, NULL);
+		float travel = atan2f(g.y, g.x);
+		printf("fast behind: end (%.4f %.4f %.3f) reverse %d max v %.3f\n",
+				p.x, p.y, p.theta, rev, mx);
+		CHECK(rev && mx < 1e-3f, "FAST goal behind not reached backwards");
+		CHECK(dist(p, g.x, g.y) < 0.006f, "FAST goal behind not reached");
+		CHECK(fabsf(ctrl_wrap_pi(p.theta - (travel - CTRL_PI))) < 0.35f,
+				"FAST reverse end heading is not travel - pi (%.3f)", p.theta);
+	}
+
+	/* 6d. The whole loop: the ESP32 sends every 50 ms the look-ahead point
+	 * p + T_h v(p) of the potential field (attraction only, as
+	 * esp32/main/apf.c: |v| = 2 ka d0 capped at vmax) with GO_TO_POINT_FAST,
+	 * within 3 cm of the goal STABILIZE_AT_POINT; wheel dead band */
+	{
+		const struct { const char *name; float x, y, th; int back; } cs[] = {
+			{ "ahead 0.5 m", 0.5f, 0.0f, 0.0f, 0 },
+			{ "behind 0.4 m", -0.4f, 0.0f, 0.0f, 1 },
+			{ "side (0.1, 0.3, 90 deg)", 0.1f, 0.3f, CTRL_PI / 2, 0 },
+			{ "D (0.2, 0.2, 90 deg)", 0.2f, 0.2f, CTRL_PI / 2, 0 },
+		};
+		const float ka = 15.0f, d0 = 0.01f, vmax = 0.2f, th_h = 0.5f;
+		for (unsigned c = 0; c < sizeof(cs) / sizeof(cs[0]); c++) {
+			traj_t tr;
+			traj_goal_t g = { CMD_IDLE, 0, 0, 0, 0 };
+			ctrl_pose_t p = { 0, 0, 0 };
+			float t, vmin = 0, vpeak = 0, dev_before = 0;
+			int stab = 0, k = 0;
+			traj_init(&tr);
+			for (t = 0; t < 20.0f && tr.phase != TRAJ_DONE; t += CONTROL_PERIOD_S, k++) {
+				if (k % 5 == 0) {	/* ESP32 link period 50 ms */
+					float dx = p.x - cs[c].x, dy = p.y - cs[c].y, d = hypotf(dx, dy);
+					if (stab || d <= 0.03f) {
+						stab = 1;
+						g = (traj_goal_t){ STABILIZE_AT_POINT, cs[c].x, cs[c].y, cs[c].th, 0 };
+					} else {
+						float ga = d <= d0 ? 2 * ka : 2 * ka * d0 / d;
+						float vx = -ga * dx, vy = -ga * dy, nv = hypotf(vx, vy);
+						if (nv > vmax) {
+							vx *= vmax / nv;
+							vy *= vmax / nv;
+						}
+						float st = hypotf(vx, vy) * th_h, kk = st > d ? d / st : 1.0f;
+						g = (traj_goal_t){ GO_TO_POINT_FAST, p.x + kk * th_h * vx,
+							p.y + kk * th_h * vy, atan2f(vy, vx), 0 };
+					}
+				}
+				traj_update(&tr, &g, p.x, p.y, p.theta, CONTROL_PERIOD_S);
+				ctrl_vel_t u = with_deadband(firmware_command(&tr.ref, &p));
+				vmin = fminf(vmin, u.v);
+				vpeak = fmaxf(vpeak, fabsf(u.v));
+				if (hypotf(p.x, p.y) < 0.02f)
+					dev_before = fmaxf(dev_before, fabsf(p.theta));
+				unicycle(&p, u, CONTROL_PERIOD_S);
+			}
+			float e = dist(p, cs[c].x, cs[c].y), eth = ctrl_wrap_pi(p.theta - cs[c].th);
+			printf("loop %s: DONE %d at %.2f s, end error %.1f mm %.3f rad, peak |v| %.3f, "
+					"min v %.3f, heading change in the first 2 cm %.2f rad\n", cs[c].name,
+					tr.phase == TRAJ_DONE, t, e * 1e3f, eth, vpeak, vmin, dev_before);
+			CHECK(tr.phase == TRAJ_DONE && e <= POSE_NEAR_R + 1e-4f
+					&& fabsf(eth) < POSE_EPS_THETA, "loop %s: goal not reached", cs[c].name);
+			CHECK(!cs[c].back || vpeak <= -vmin + 1e-6f, "loop %s: not backwards", cs[c].name);
+			CHECK(vpeak > 0.1f, "loop %s: too slow (%.3f m/s)", cs[c].name, vpeak);
+		}
 	}
 
 	/* 7. FAST goal and STABILIZE goal */
