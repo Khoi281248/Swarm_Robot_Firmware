@@ -13,9 +13,12 @@
  * report (tune_pid.py), 1 = fixed design-point gains, 2 = gains scheduled on
  * max(setpoint, measured speed) (sim_schedule.py).  The motors are kicked,
  * held at 9 rad/s, then the setpoint follows PROFILE while logging.
- * CLOSED_LOOP = 3 : gains of the report (pid_controller.tex, design_eq.py),
- * Kp = 0.1724, Ki = 9.032, Kd = 0, at T = 1 ms. The speed is measured over
- * a sliding WIN_MS window, updated every 1 ms. The log is still every 10 ms.
+ * CLOSED_LOOP = 3 : gains of the report (pid_controller.tex), GA12-N20
+ * 100 rpm with the measured 3900 counts/rev: Kp = 0.4803, Ki = 25.16, Kd = 0,
+ * at T = 1 ms. Setpoints 3 -> 5 -> 7 -> 9 -> 3 rad/s, below the rated
+ * 10.47 rad/s. The speed is measured over a sliding WIN_MS window, updated
+ * every 1 ms. The log is still every 10 ms.
+ * (Modes 1 and 2 are the older 1400 counts/rev tests, kept as they were.)
  *
  * !!! Motors start by themselves START_DELAY_MS after every reset.
  * !!! Keep the wheels off the ground.
@@ -59,19 +62,32 @@ float g_log[LOG_SAMPLES][3];
 /* duty applied to motor 1 and 2 during each logged period, 0..1 */
 float g_duty[LOG_SAMPLES][2];
 
-#define COUNTS_PER_REV  1400.0f                 /* 7 PPR x4, 1:50 gearbox */
+#if CLOSED_LOOP == 3
+#define COUNTS_PER_REV  3900.0f                 /* measured, 19498 counts / 5 turns */
+#define HOLD_RAD_S      3.0f                    /* setpoint before logging */
+#else
+#define COUNTS_PER_REV  1400.0f                 /* old assumption, 7 PPR x4, 1:50 */
+#define HOLD_RAD_S      9.0f
+#endif
 #define TO_RAD_S        (6.2831853f / COUNTS_PER_REV / (WIN_MS / 1000.0f))
 #define LOG_DIV         (SAMPLE_MS / PID_MS)    /* PID steps per log row */
-#define HOLD_RAD_S      9.0f                    /* setpoint before logging */
 
 /* setpoint [rad/s] from t [ms] while logging */
 static float profile(uint32_t t_ms)
 {
+#if CLOSED_LOOP == 3
+	if (t_ms < 500)  return 3.0f;
+	if (t_ms < 1500) return 5.0f;
+	if (t_ms < 2500) return 7.0f;
+	if (t_ms < 3500) return 9.0f;
+	return 3.0f;
+#else
 	if (t_ms < 500)  return 9.0f;
 	if (t_ms < 1500) return 13.0f;
 	if (t_ms < 2500) return 20.0f;
 	if (t_ms < 3500) return 28.0f;
 	return 9.0f;
+#endif
 }
 
 /* u(k) = u(k-1) + b0 e(k) + b1 e(k-1) + b2 e(k-2), duty per rad/s.
@@ -79,9 +95,10 @@ static float profile(uint32_t t_ms)
 typedef struct { float bound, b0, b1, b2; } gains_t;
 #if CLOSED_LOOP == 3
 /* report: b0 = Kp + T Ki / 2 + Kd / T, b1 = -Kp + T Ki / 2 - 2 Kd / T,
- * b2 = Kd / T, with Kp = 0.1724, Ki = 9.032, Kd = 0, T = 1 ms */
+ * b2 = Kd / T, with Kp = 0.4803, Ki = 25.16, Kd = 0, T = 1 ms
+ * (= 0.1724, 9.032 at 1400 counts/rev, times 3900 / 1400) */
 static const gains_t GAINS[] = {
-	{ 1e9f, 0.176916f, -0.167884f, 0.0f },
+	{ 1e9f, 0.492837f, -0.467677f, 0.0f },
 };
 #else
 static const gains_t GAINS[] = {

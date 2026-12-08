@@ -24,6 +24,10 @@ controller belongs in `../stm32/Core/Src/pid.c`.
 
 Closed-loop setpoint profile [rad/s]: 9 (0-0.5 s), 13, 20 (from 1.5 s),
 28 (from 2.5 s), 9 (from 3.5 s).
+`CL=3` (report gains, 3900 counts/rev, Kp 0.4803, Ki 25.16, T = 1 ms):
+3 (0-0.5 s), 5, 7 (from 1.5 s), 9 (from 2.5 s), 3 (from 3.5 s) rad/s.
+Run of 2026-12-08: `results/closed_loop/report_gains_3900.csv`, exported to
+the report with `export_report.py`.
 
 Logs: `float g_log[N][3]` = time [ms], encoder 1, encoder 2 [cumulative counts].
 Closed loop also has `float g_duty[N][2]`, the duty applied during each period.

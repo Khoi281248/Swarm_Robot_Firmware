@@ -7,10 +7,10 @@ and print the step metrics of both with the same processing.
 import math
 import sys
 
-TO_RAD = 2 * math.pi / 1400
-PROFILE = [(0, 9.0), (500, 13.0), (1500, 20.0), (2500, 28.0), (3500, 9.0), (5000, None)]
-KP, KI, T, WIN = 0.1724, 9.032, 0.001, 5      # report gains, CL=3 window [steps]
-K_PLANT, TAU = 6 * 7, 0.05                     # K_h K_1, tau_1 of the report
+TO_RAD = 2 * math.pi / 3900                    # measured counts per wheel turn
+PROFILE = [(0, 3.0), (500, 5.0), (1500, 7.0), (2500, 9.0), (3500, 3.0), (5000, None)]
+KP, KI, T, WIN = 0.4803, 25.16, 0.001, 5       # report gains, CL=3 window [steps]
+K_PLANT, TAU = 6 * 7 * 1400 / 3900, 0.05      # K_h K_1 (K_1 = 2.51), tau_1 of the report
 AVG = 5                                        # 10 ms rows, 50 ms mean
 
 
@@ -18,7 +18,7 @@ def setpoint(t_ms):
     return [v for t0, v in PROFILE[:-1] if t_ms >= t0][-1]
 
 
-def simulate(n_ms, w0=9.0):
+def simulate(n_ms, w0=3.0):
     """Linear model of the report from steady state at w0: wheel angle and duty."""
     a = math.exp(-T / TAU)
     w, u = w0, w0 / K_PLANT
@@ -90,6 +90,6 @@ for c, w in enumerate(meas, 1):
 with open(sys.argv[2], "w") as f:
     f.write("t,sp,m1,m2,model,d1,d2,dmodel\n")
     for i, ti in enumerate(t):
-        f.write(f"{ti / 1000:.3f},{setpoint(ti - 1):.1f},"
+        f.write(f"{ti / 1000:.3f},{setpoint(ti - 1):.2f},"
                 + ",".join(f"{s[1][i]:.3f}" for s in series) + ","
                 + ",".join(f"{s[2][i]:.4f}" for s in series) + "\n")
