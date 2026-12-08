@@ -13,8 +13,9 @@
  * the counts for the odometry of the encoder task (pid_take_counts()).
  *
  * The output is clamped to [-1, 1]; with the incremental form this also stops
- * integral wind-up. If one wheel setpoint is above WHEEL_W_MAX both are scaled
- * down by the same factor, so the path curvature is kept.
+ * integral wind-up. The command goes through the wheel speed limiter of the
+ * report, s = max(1, (|v| + R_c |w|) / V_RATED), v /= s, w /= s, so the
+ * fastest wheel is at most WHEEL_W_MAX and the path curvature is kept.
  *
  * Test hook (gdb only): write pid_test_sp[] [rad/s] then pid_test_ms > 0. The
  * setpoints are used instead of the tracking command for that many ms, then
@@ -103,14 +104,14 @@ static float pid_step(pid_state_t *p, float sp, float meas)
 
 static void wheel_setpoints(float v, float w, float sp[2])
 {
+	/* wheel speed limiter: same factor on v and w */
+	float s = (fabsf(v) + R_CHASSIS * fabsf(w)) / V_RATED;
+	if (s > 1.0f) {
+		v /= s;
+		w /= s;
+	}
 	sp[WHEEL_LEFT] = (v - R_CHASSIS * w) / WHEEL_RADIUS;
 	sp[WHEEL_RIGHT] = (v + R_CHASSIS * w) / WHEEL_RADIUS;
-
-	float m = fmaxf(fabsf(sp[0]), fabsf(sp[1]));
-	if (m > WHEEL_W_MAX) {
-		sp[0] *= WHEEL_W_MAX / m;
-		sp[1] *= WHEEL_W_MAX / m;
-	}
 }
 
 /* encoder counts of this period: speed window and odometry */

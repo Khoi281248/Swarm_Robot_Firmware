@@ -56,7 +56,7 @@ def wrap(a):
 
 
 # ---- reference formulas, as written in the simulations ----------------------
-def kanayama_py(xr, yr, thr, vr, wr, xc, yc, thc, kx=2, ky=100, kt=20):
+def kanayama_py(xr, yr, thr, vr, wr, xc, yc, thc, kx=2, ky=4 / 0.14**2, kt=4 / 0.14):
     """simulation/stable_sim_circle.py, StableTracking.compute_error/control_loop"""
     T = np.array([[np.cos(thc), np.sin(thc), 0], [-np.sin(thc), np.cos(thc), 0], [0, 0, 1]])
     xe, ye, the = T @ np.array([xr - xc, yr - yc, thr - thc])

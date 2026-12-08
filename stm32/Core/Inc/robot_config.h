@@ -82,14 +82,15 @@
 #define PID_B1			(-PID_KP + PID_KI * PID_T / 2.0f - 2.0f * PID_KD / PID_T)
 #define PID_B2			(PID_KD / PID_T)
 
-/* Wheel limit, report eq. (wheel_limit): v_r + R_c |w_r| <= v_rated. If one
- * wheel setpoint is above, both are scaled by the same factor, so the path
- * curvature is kept. The report's 0.445 m/s (250 rpm, 1:50 datasheet) does
- * not hold: the step test at 100 % duty, wheel in the air, gave 32.85 rad/s
- * with 1400 counts/rev, i.e. 32.85 / ENC_SCALE = 11.8 rad/s = 0.20 m/s no
- * load. The planner keeps the wheels below TRAJ_WHEEL_W_MAX (80 %). */
-#define WHEEL_W_MAX		(32.85f / ENC_SCALE)	/* 11.8 rad/s */
-#define V_RATED			(WHEEL_W_MAX * WHEEL_RADIUS)	/* 0.20 m/s */
+/* Motor: GA12-N20 6 V, 100 rpm (rated, report mechanics chapter); the gear
+ * ratio is ~1:139 from the measured 3900 counts/rev. No load, wheel in the
+ * air, the step test at 100 % duty gave 32.85 / ENC_SCALE = 11.8 rad/s; the
+ * rated 100 rpm is used as the limit.
+ * Wheel speed limiter, report eq. (wheel_limiter):
+ *   s = max(1, (|v| + R_c |w|) / V_RATED),  v <- v / s,  w <- w / s
+ * so both wheels are scaled by the same factor and the curvature is kept. */
+#define WHEEL_W_MAX		(100.0f * 6.2831853f / 60.0f)	/* 10.47 rad/s */
+#define V_RATED			(WHEEL_W_MAX * WHEEL_RADIUS)	/* 0.178 m/s */
 /* |setpoint| below this: motor off. Same physical speed as the 0.3 rad/s
  * tested with 1400 counts/rev */
 #define WHEEL_W_STOP		(0.3f / ENC_SCALE)	/* 0.108 rad/s */
@@ -98,11 +99,12 @@
 #define PID_DU_MAX		0.05f
 
 /* ---------------- Tracking (Kanayama) ----------------
- * Characteristic polynomial matched to (s + 2)^3 at v_r = 0.2 m/s:
- * kx = 2, ky = 4 / v_r^2 = 100, kth = 4 / v_r = 20 */
+ * Characteristic polynomial matched to (s + 2)^3 at v_r = TRAJ_V_NOM =
+ * 0.8 V_RATED ~ 0.14 m/s: kx = 2, ky = 4 / v_r^2 = 204, kth = 4 / v_r = 28.6 */
+#define TRACK_V_R		0.14f
 #define TRACK_KX		2.0f
-#define TRACK_KY		100.0f
-#define TRACK_KTH		20.0f
+#define TRACK_KY		(4.0f / (TRACK_V_R * TRACK_V_R))	/* 204 */
+#define TRACK_KTH		(4.0f / TRACK_V_R)			/* 28.6 */
 
 /* ---------------- Pose stabilization (polar) ----------------
  * (s + kr)(s^2 + ka s + kr^2) = (s + 2)^3: kr = 2, ka = 4.
@@ -130,10 +132,10 @@
 #define CMD_TURN		0x10		/* rotate on the spot, from trajectory.c */
 
 /* ---------------- Reference generator ---------------- */
-/* m/s, = v_r of the tracking gains. At the no-load limit V_RATED: segments
- * are stretched until the peak wheel speed is <= TRAJ_WHEEL_W_MAX, so on the
- * robot the peak is ~0.16 m/s */
-#define TRAJ_V_NOM		0.2f
+/* m/s, = v_r of the tracking gains, 80 % of V_RATED. Segments are stretched
+ * until the peak wheel speed is <= TRAJ_WHEEL_W_MAX; feedback beyond the 20 %
+ * margin is handled by the wheel speed limiter (pid.c) */
+#define TRAJ_V_NOM		TRACK_V_R
 #define TRAJ_V_END		0.02f		/* m/s, smallest end point speed */
 #define TRAJ_T_MIN		0.5f		/* s, shortest segment */
 #define TRAJ_NEAR_M		0.03f		/* closer EXACT goals: stabilize directly */
