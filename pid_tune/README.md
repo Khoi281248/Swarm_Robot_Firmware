@@ -37,6 +37,11 @@ copied to `results/`.
 Encoder: 7 PPR x4 x 1:50 gearbox = 1400 counts per wheel turn, so
 1 count/s = 0.00449 rad/s. At 10 ms the speed is quantised to 0.45 rad/s.
 
+Steps from rest re-run on 2026-12-08 at 60 / 80 / 100 % duty:
+`results/step_duty*_3900.csv`, exported to the report with
+`./export_motor_step.py results/step_duty60_3900.csv results/step_duty80_3900.csv results/step_duty100_3900.csv ../../report/latex_port/data/motor_step.csv`
+(100 %: w_ss 11.56 / 11.79 rad/s, tau_1 35.4 / 36.0 ms).
+
 ## Scripts
 
 | Script | Use |

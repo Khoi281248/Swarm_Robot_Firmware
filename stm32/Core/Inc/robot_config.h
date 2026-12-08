@@ -84,7 +84,7 @@
 
 /* Motor: GA12-N20 6 V, 100 rpm (rated, report mechanics chapter); the gear
  * ratio is ~1:139 from the measured 3900 counts/rev. No load, wheel in the
- * air, the step test at 100 % duty gave 32.85 / ENC_SCALE = 11.8 rad/s; the
+ * air, the step test at 100 % duty gave 11.7 rad/s (re-run 2026-12-08); the
  * rated 100 rpm is used as the limit.
  * Wheel speed limiter, report eq. (wheel_limiter):
  *   s = max(1, (|v| + R_c |w|) / V_RATED),  v <- v / s,  w <- w / s
