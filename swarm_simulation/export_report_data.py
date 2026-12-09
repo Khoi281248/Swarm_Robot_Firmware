@@ -101,8 +101,8 @@ def total_potential(P, goal):
 def main():
     OUT.mkdir(exist_ok=True)
     goal = circle_goal()
-    new = run(goal)
-    old = run(goal, start=old_start(), params=OLD, v_max=np.inf)
+    new = run(goal, t_end=12.0)
+    old = run(goal, start=old_start(), params=OLD, v_max=np.inf, t_end=12.0)
     report("formation (old version)", old)
     report("formation (current code)", new)
     print(f"D_SAFE={D_SAFE:.4f} m")

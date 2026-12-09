@@ -3,13 +3,13 @@ import matplotlib.pyplot as plt
 from formation import Formation as ShapeFormation
 
 GROUND_SIZE = 1.0
-unit_v = 0.2
+unit_v = 0.1         # below V_MAX in setup.py
 leader = 0          # the robot id
 eps = 1e-9
 
 centre = cx = cy = 0.5
 R = 0.35
-T_FORM = 7.0        # time given to form the shape before moving [s]
+T_FORM = 10.0       # time given to form the shape before moving [s]
 
 #def move(t: float):
 #    _r = 0.1

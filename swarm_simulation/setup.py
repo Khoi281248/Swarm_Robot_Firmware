@@ -10,7 +10,7 @@ print("This machine's numpy version:", np.__version__)
 ROBOT_RADIUS = 0.042            # half of the robot width, wheels included [m]
 SAFE_MARGIN = 0.016             # extra clearance [m]
 D_SAFE = 2 * ROBOT_RADIUS + SAFE_MARGIN     # min centre-to-centre distance [m]
-V_MAX = 0.2                     # design speed limit [m/s]
+V_MAX = 0.14                    # working speed, 80% of the GA12-N20 100 rpm rated speed [m/s]
 
 
 class SwarmSimulation:
