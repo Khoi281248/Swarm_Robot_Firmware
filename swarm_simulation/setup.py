@@ -41,7 +41,10 @@ class SwarmSimulation:
         self.t_ref += self.dt
         # Update random posture - implement algorithm in this
     
-    def sim(self, fig, ax):
+    def sim(self, fig, ax, save=None, duration=None, fps=25):
+        """Animate the simulation. With save = a file path (e.g. .mp4), render
+        `duration` seconds of simulated time at `fps` (real time) to that file
+        instead of showing the window."""
         # Scatter plot for robot positions and quiver for orientations (theta)
         scat = ax.scatter([], [], s=300, c='black', label='Robots')
         quiver = ax.quiver(
@@ -53,9 +56,12 @@ class SwarmSimulation:
             scat.set_offsets(np.empty((0, 2)))
             return scat
         
+        steps = max(1, round(1 / (fps * self.dt))) if save else 1
+
         def animate(frame):
-            self.update()
-            
+            for _ in range(steps):
+                self.update()
+
             # Extract positions and orientations
             x, y, theta = self.robots.T
             u = np.cos(theta)
@@ -71,10 +77,15 @@ class SwarmSimulation:
             
             return scat, quiver
         
-        ani = animation.FuncAnimation(fig, animate, init_func=init, frames=1000, interval=10, blit=False)
-        
         ax.legend(loc='upper right')
-        plt.show()
+        if save:
+            frames = int(round(duration / (steps * self.dt)))
+            ani = animation.FuncAnimation(fig, animate, init_func=init, frames=frames, blit=False)
+            ani.save(save, writer='ffmpeg', fps=fps, dpi=150)
+            plt.close(fig)
+        else:
+            ani = animation.FuncAnimation(fig, animate, init_func=init, frames=1000, interval=10, blit=False)
+            plt.show()
 
 
 if __name__ == "__main__":
