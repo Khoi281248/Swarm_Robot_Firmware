@@ -71,9 +71,9 @@ def pose_py(xr, yr, thr, xc, yc, thc, kr=2, ka=4, kp=1):
     theta = thc - thr
     r = np.hypot(x, y)
     phi = np.arctan2(y, x)
-    alpha = theta - phi
+    alpha = np.arctan2(np.sin(theta - phi), np.cos(theta - phi))
     v = -kr * r * np.cos(alpha)
-    w = kr * np.cos(alpha) * (-np.sin(alpha) + kp * phi) - ka * np.sin(alpha)
+    w = -kr * np.cos(alpha) * np.sinc(alpha / np.pi) * (alpha - kp * phi) - ka * alpha
     return v, w
 
 
@@ -118,8 +118,7 @@ def test_pose():
         thr = rng.uniform(-3, 3)
         ang = rng.uniform(-math.pi, math.pi)
         d = rng.uniform(0.02, 0.5)
-        # keep alpha inside (-pi, pi], where the simulation (no wrap) and the
-        # firmware (wrap, report) agree
+        # keep alpha away from the +-pi wrap, where the law is discontinuous
         while True:
             thc = thr + rng.uniform(-1.4, 1.4)
             phi = math.atan2(math.sin(ang), math.cos(ang))

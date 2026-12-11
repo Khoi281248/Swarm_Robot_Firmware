@@ -122,7 +122,7 @@
 #define POSE_NEAR_S		1.0f		/* s */
 #define POSE_EPS_THETA		0.06f		/* rad, ALIGN -> DONE (motors off) */
 /* Guard: |w_c| of the pose law. Near r_e = 0 the polar law asks up to
- * ~12 rad/s; from rest that is full opposite duty on both motors, which
+ * ~25 rad/s; from rest that is full opposite duty on both motors, which
  * browned out the robot (floor test 2026-12-05). */
 #define POSE_W_MAX		1.5f		/* rad/s, = TRAJ_TURN_W */
 

@@ -84,10 +84,12 @@ int ctrl_pose(const ctrl_pose_t *ref, const ctrl_pose_t *cur, float kr, float ka
 	} else {
 		e.phie = atan2f(e.ye, e.xe);
 		e.alphae = ctrl_wrap_pi(e.thetae - e.phie);
-		float ca = cosf(e.alphae), sa = sinf(e.alphae);
+		float ca = cosf(e.alphae);
+		/* sin(alpha_e) / alpha_e, = 1 at alpha_e = 0 */
+		float sinc = fabsf(e.alphae) > 1e-6f ? sinf(e.alphae) / e.alphae : 1.0f;
 
 		out->v = -kr * e.re * ca;
-		out->omega = (e.phie - sa) * kr * ca - ka * sa;
+		out->omega = -ka * e.alphae - kr * ca * sinc * (e.alphae - e.phie);
 	}
 	/* guard: scale v and w together, the curvature w / v of the path stays
 	 * (clipping w alone made the robot circle the goal) and so does the sign
