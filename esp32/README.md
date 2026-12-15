@@ -95,7 +95,7 @@ ESP32_Swarm_Robot/
 | `main/mesh_net.c` | Khởi tạo ESP-WIFI-MESH |
 | `main/server_task.c` | Task trao đổi với server qua HTTP; nút gốc chuyển tiếp cho các nút khác |
 
-Đặt SSID, mật khẩu router và IP server trong `idf.py menuconfig` → **Swarm robot** (không commit mật khẩu).
+Đặt SSID, mật khẩu router và IP server trong `idf.py menuconfig` → **Swarm robot** (không commit mật khẩu), hoặc trong `sdkconfig.local` (chép từ mẫu [`sdkconfig.local.temp`](sdkconfig.local.temp); `../flash_robot.sh` tự chép khi chưa có).
 
 Server thử nghiệm (chạy trên máy tính cùng mạng với router):
 ```bash

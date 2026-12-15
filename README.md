@@ -61,7 +61,7 @@ Cắm ST-Link vào J3 và cáp USB-C của **một** robot, rồi chạy ở th�
 ./flash_robot.sh --help       # sao lưu flash cũ (--backup), xem log ESP32 (--monitor)
 ```
 
-Cần `st-flash` (gói stlink), `arm-none-eabi-gcc`, ESP-IDF v6.1 và file `esp32/sdkconfig.local` (SSID, mật khẩu router, IP server; không commit). Script in ra MAC của ESP32, chính là tên robot trên server (`/robot/<mac>`).
+Cần `st-flash` (gói stlink), `arm-none-eabi-gcc`, ESP-IDF v6.1 và file `esp32/sdkconfig.local` (SSID, mật khẩu router, IP server; không commit). Lần đầu chưa có file này, script tạo nó từ mẫu `esp32/sdkconfig.local.temp` rồi dừng: thay mọi `<...>` trong đó rồi chạy lại. Script in ra MAC của ESP32, chính là tên robot trên server (`/robot/<mac>`).
 
 ## Phiên bản công cụ (cả nhóm dùng giống nhau)
 

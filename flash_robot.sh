@@ -16,12 +16,11 @@
 #   IDF_EXPORT     ESP-IDF v6.1 export.sh, when not in ~/.espressif or ~/esp
 #
 # The ESP32 build takes the router SSID / password and the server IP from
-# esp32/sdkconfig.local (never committed):
-#   CONFIG_SWARM_ROUTER_SSID="..."
-#   CONFIG_SWARM_ROUTER_PASSWORD="..."
-#   CONFIG_SWARM_SERVER_IP="192.168.1.x"
-# ESP-IDF reads it only when it creates esp32/sdkconfig: after changing it,
-# delete esp32/sdkconfig (the script stops when the two disagree).
+# esp32/sdkconfig.local (never committed). When it is missing, the script
+# copies the template esp32/sdkconfig.local.temp there and stops: replace
+# every <...> in it, then run again. ESP-IDF reads it only when it creates
+# esp32/sdkconfig: after changing it, delete esp32/sdkconfig (the script
+# stops when the two disagree).
 
 set -euo pipefail
 
@@ -190,11 +189,20 @@ esp_find() {
 
 cfg_value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$ESP/sdkconfig"; }
 
-# sdkconfig.local must be in sdkconfig, and sdkconfig must be the robot firmware
+# sdkconfig.local must exist, be filled in and be in sdkconfig, and sdkconfig
+# must be the robot firmware
 esp_check_config() {
 	local cfg=$ESP/sdkconfig loc=$ESP/sdkconfig.local line
-	[ -f "$loc" ] ||
-		die "esp32/sdkconfig.local missing (router SSID / password, server IP), see --help"
+	if [ ! -f "$loc" ]; then
+		cp "$loc.temp" "$loc" && chmod 600 "$loc" ||
+			die "esp32/sdkconfig.local is missing, and so is its template esp32/sdkconfig.local.temp"
+		die "esp32/sdkconfig.local was missing, created from esp32/sdkconfig.local.temp:
+replace every <...> in it (router SSID / password, server IP), then run again"
+	fi
+	if grep -q '^CONFIG_[A-Z0-9_]*="<' "$loc"; then
+		die "esp32/sdkconfig.local still has template values, replace every <...>:
+$(sed -n 's/^\(CONFIG_[A-Z0-9_]*\)="<.*/  \1/p' "$loc")"
+	fi
 	[ -f "$cfg" ] || return 0	# the build creates it from the defaults and .local
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in CONFIG_*=*) ;; *) continue ;; esac
@@ -210,7 +218,6 @@ delete esp32/sdkconfig to rebuild it from sdkconfig.defaults + sdkconfig.local"
 esp_build() {
 	step "ESP32: build"
 	idf_env
-	esp_check_config
 	quiet "$ESP_BUILD/flash_robot.log" idf.py -C "$ESP" -B "$ESP_BUILD" \
 		-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.local" build
 	esp_check_config
@@ -253,6 +260,9 @@ esp_flash() {
 
 # ---- main ------------------------------------------------------------------
 
+if [ $build = 1 ] && [ $do_esp = 1 ]; then	# before anything is built
+	esp_check_config
+fi
 if [ $flash = 1 ]; then	# find the robot before spending time on the builds
 	step "Robot"
 	if [ $do_stm = 1 ]; then stm_find; fi

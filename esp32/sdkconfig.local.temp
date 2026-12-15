@@ -1,0 +1,10 @@
+# Template of sdkconfig.local: this computer's Wi-Fi and server settings.
+# flash_robot.sh copies it to sdkconfig.local when that is missing. Replace
+# every <...> in sdkconfig.local (never commit that file: it holds the
+# password), then run the script again.
+# ESP-IDF reads sdkconfig.local only when it creates sdkconfig: after a
+# change, delete esp32/sdkconfig.
+CONFIG_SWARM_ROUTER_SSID="<router SSID, 2.4 GHz>"
+CONFIG_SWARM_ROUTER_PASSWORD="<router password>"
+CONFIG_SWARM_SERVER_IP="<IPv4 address of the computer running swarm_server.py>"
+CONFIG_SWARM_SERVER_PORT=8000
