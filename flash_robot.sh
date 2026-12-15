@@ -112,7 +112,8 @@ stm_build() {
 	command -v arm-none-eabi-gcc >/dev/null ||
 		die "arm-none-eabi-gcc not in PATH (GNU Tools for STM32)"
 	quiet "$STM_BUILD/flash_robot.log" stm_cmake
-	grep -E '^ *(FLASH|RAM):' "$STM_BUILD/flash_robot.log" || true
+	grep -E '^ *(FLASH|RAM):' "$STM_BUILD/flash_robot.log" ||
+		echo "up to date, $(wc -c <"$STM_BIN" | tr -d ' ') bytes"
 }
 
 stm_cmake() {
