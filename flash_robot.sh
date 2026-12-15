@@ -3,7 +3,7 @@
 # the ESP32-C3 over the robot's USB-C port. Plug in one robot at a time.
 #
 #   ./flash_robot.sh               build both firmwares, flash both chips
-#   ./flash_robot.sh stm           only the STM32 (esp: only the ESP32)
+#   ./flash_robot.sh --stm-only    only the STM32 (--esp-only: only the ESP32)
 #   ./flash_robot.sh --no-build    flash the last build (e.g. the next robot)
 #   ./flash_robot.sh --build-only  build, flash nothing
 #   ./flash_robot.sh --backup      save both chips' flash to backups/ first
@@ -40,8 +40,8 @@ STAMP=$(date +%Y%m%d_%H%M%S)
 do_stm=1 do_esp=1 build=1 flash=1 backup=0 monitor=0
 for arg in "$@"; do
 	case $arg in
-	stm) do_esp=0 ;;
-	esp) do_stm=0 ;;
+	--stm-only) do_esp=0 ;;
+	--esp-only) do_stm=0 ;;
 	--no-build) build=0 ;;
 	--build-only) flash=0 ;;
 	--backup) backup=1 ;;
@@ -51,7 +51,7 @@ for arg in "$@"; do
 	esac
 done
 if [ $do_stm = 0 ] && [ $do_esp = 0 ]; then
-	echo "'stm' and 'esp' together: give neither to do both" >&2
+	echo "--stm-only and --esp-only together: give neither to do both" >&2
 	exit 2
 fi
 
