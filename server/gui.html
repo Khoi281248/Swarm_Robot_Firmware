@@ -26,7 +26,7 @@
   button:hover { border-color:var(--accent); }
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   button.danger { background:var(--danger); color:#fff; border-color:var(--danger); }
-  button.on { background:#fde68a; border-color:#d97706; }
+  button.on { background:#fde68a; border-color:#d97706; color:var(--text); }
   table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
   td { padding:2px 4px; border-bottom:1px solid var(--line); }
   td:first-child { color:var(--muted); }
@@ -79,14 +79,26 @@
   </section>
 
   <section>
-    <h2>Formation (all robots)</h2>
+    <h2>Shape (all robots)</h2>
+    <label><span>shape</span><select id="fshape">
+      <option>circle</option><option>triangle</option><option>square</option>
+      <option>hexagon</option><option>line</option></select></label>
+    <label><span>R [m]</span><input id="fr" type="number" step="0.05" min="0.05" value="0.2"></label>
+    <label><span>rotate [°]</span><input id="frot" type="number" step="15" value="0"></label>
     <div class="row">
-      <input id="fcx" type="number" step="0.05" value="0" title="centre x">
-      <input id="fcy" type="number" step="0.05" value="0" title="centre y">
-      <input id="fr" type="number" step="0.05" value="0.2" title="radius">
-      <button id="form">Go</button>
+      <button class="primary" id="fplace">Place with mouse (S)</button>
     </div>
-    <p class="muted">centre x, centre y, radius [m]</p>
+    <div class="row" style="margin-top:6px">
+      <input id="fcx" type="number" step="0.05" value="0" title="centre x [m]">
+      <input id="fcy" type="number" step="0.05" value="0" title="centre y [m]">
+      <button id="form">Go at x, y</button>
+    </div>
+    <p class="muted">Place: the shape follows the mouse, a click sends it centred
+      there, Esc cancels. While placing, Shift + wheel rotates by 15°, Ctrl + wheel
+      scales R. Every robot that reported in the last 5 s gets a goal on the
+      shape, matched for the least total distance (the straight paths do not
+      cross), heading = the rotation. R is the circumradius, as in
+      swarm_simulation/formation.py.</p>
   </section>
 
   <section>
@@ -102,12 +114,15 @@
 <script>
 const COLORS = ["#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#4d7c0f", "#b45309"];
 const RHO0 = 0.13, ROBOT_R = 0.05, TRAIL = 600, STALE_S = 1.0;
+const FORM_AGE = 5.0;   // s, FORMATION_MAX_AGE of the server
+const SHAPE_COL = "#d97706";
 const $ = id => document.getElementById(id);
 const cv = $("map"), ctx = cv.getContext("2d");
 
 let data = { states: {}, targets: {}, obstacles: [] }, serverDt = 0;
 let selected = null, trails = {}, view = { cx: 0, cy: 0, s: 400 }, fitted = false;
 let pick = null, pan = null, obMode = false, mouse = null, picked = null;
+let shapeMode = false, shapePrev = { key: "", shape: "", goals: [], outline: [] };
 
 /* ---- server ---- */
 async function put(path, body) {
@@ -185,14 +200,64 @@ async function sendTarget() {
 }
 $("send").onclick = sendTarget;
 addEventListener("keydown", e => {
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === "Enter") sendTarget();
-  else if (e.key === "Escape") { picked = null; pick = null; }
+  else if (e.key === "Escape") { picked = null; pick = null; setShapeMode(false); }
+  else if ((e.key === "s" || e.key === "S") && !typing && !e.ctrlKey && !e.metaKey) setShapeMode(!shapeMode);
 });
 $("stop").onclick = () => selected && put(`/target/${selected}`, "stop").catch(e => status(e.message, true));
 $("stopall").onclick = () => Object.keys(data.states).forEach(m => put(`/target/${m}`, "stop"));
-$("form").onclick = () => put("/formation", `${$("fcx").value} ${$("fcy").value} ${$("fr").value}`)
-  .then(t => status("formation: " + t)).catch(e => status(e.message, true));
-$("obmode").onclick = () => { obMode = !obMode; $("obmode").classList.toggle("on", obMode); };
+
+/* ---- shape macro ---- */
+const shapeParams = () => ({ shape: $("fshape").value, r: +$("fr").value, rot: +$("frot").value });
+const liveCount = () => Object.values(data.states).filter(s => age(s) < FORM_AGE).length;
+function setShapeMode(on) {
+  shapeMode = on; $("fplace").classList.toggle("on", on);
+  if (on) { obMode = false; $("obmode").classList.remove("on"); picked = null; }
+}
+function sendShape(cx, cy) {
+  const p = shapeParams();
+  $("fcx").value = cx.toFixed(3); $("fcy").value = cy.toFixed(3);
+  put("/formation", `${p.shape} ${cx} ${cy} ${p.r} ${p.rot}`)
+    .then(t => status(`${t}, centre (${cx.toFixed(3)}, ${cy.toFixed(3)})`))
+    .catch(e => status(e.message, true));
+}
+// goals and outline around (0, 0) from the server; translated to the mouse when drawn
+function updatePreview() {
+  const p = shapeParams(), n = liveCount(), key = `${p.shape}|${n}|${p.r}|${p.rot}`;
+  if (key === shapePrev.key || !(p.r > 0)) return;
+  shapePrev.key = key;
+  fetch(`/shape?shape=${p.shape}&n=${n}&r=${p.r}&rot=${p.rot}`)
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && shapePrev.key === key) Object.assign(shapePrev, j, { shape: p.shape }); })
+    .catch(() => {});
+}
+function drawShapePreview() {
+  updatePreview();
+  const [cx, cy] = toM(mouse[0], mouse[1]), p = shapeParams();
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = SHAPE_COL; ctx.lineWidth = 1.5; ctx.beginPath();
+  shapePrev.outline.forEach(([x, y], i) => {
+    const [px, py] = toPx(cx + x, cy + y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  });
+  if (shapePrev.shape !== "line") ctx.closePath();
+  ctx.stroke(); ctx.setLineDash([]);
+  for (const [x, y] of shapePrev.goals) {
+    const [px, py] = toPx(cx + x, cy + y);
+    ctx.fillStyle = SHAPE_COL; ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill();
+    arrow(cx + x, cy + y, p.rot * Math.PI / 180, 18, SHAPE_COL, 1.5);
+  }
+  const [px, py] = toPx(cx, cy);
+  ctx.strokeStyle = SHAPE_COL; ctx.lineWidth = 1.5; ctx.beginPath();
+  ctx.moveTo(px - 6, py); ctx.lineTo(px + 6, py); ctx.moveTo(px, py - 6); ctx.lineTo(px, py + 6); ctx.stroke();
+  ctx.fillStyle = SHAPE_COL; ctx.font = "12px system-ui";
+  ctx.fillText(`${p.shape}, R ${p.r} m, ${p.rot}°: ${shapePrev.goals.length} robot(s)`, px + 10, py - 10);
+}
+$("fplace").onclick = () => setShapeMode(!shapeMode);
+$("form").onclick = () => sendShape(+$("fcx").value, +$("fcy").value);
+$("obmode").onclick = () => {
+  obMode = !obMode; $("obmode").classList.toggle("on", obMode);
+  if (obMode) setShapeMode(false);
+};
 $("obclear").onclick = () => put("/obstacles", "").catch(e => status(e.message, true));
 $("fit").onclick = fit;
 $("clrtrail").onclick = () => { trails = {}; };
@@ -301,11 +366,14 @@ function draw() {
     ctx.fillStyle = "#111827"; ctx.beginPath(); ctx.arc(px, py, 4, 0, 2 * Math.PI); ctx.fill();
     arrow(pick.x, pick.y, pick.th, 40, "#111827", 2);
   }
+  // shape being placed, centred on the mouse
+  if (shapeMode && mouse) drawShapePreview();
   // cursor readout
   if (mouse) {
     const [mx, my] = toM(mouse[0], mouse[1]);
     ctx.fillStyle = "#475569"; ctx.font = "12px system-ui";
-    ctx.fillText(`(${mx.toFixed(3)}, ${my.toFixed(3)}) m` + (obMode ? "  click: add obstacle" : ""), 10, H() - 10);
+    ctx.fillText(`(${mx.toFixed(3)}, ${my.toFixed(3)}) m` + (obMode ? "  click: add obstacle"
+      : shapeMode ? "  click: send the shape here, Esc: cancel" : ""), 10, H() - 10);
   }
   requestAnimationFrame(draw);
 }
@@ -322,6 +390,7 @@ cv.addEventListener("mousedown", e => {
     put("/obstacles", list).then(t => status(t)).catch(err => status(err.message, true));
     return;
   }
+  if (shapeMode) { sendShape(x, y); setShapeMode(false); return; }
   const s = selected && data.states[selected];
   pick = { x, y, th: s ? Math.atan2(y - s.y, x - s.x) : 0, dragged: false };
 });
@@ -348,6 +417,9 @@ addEventListener("mouseup", () => {
 cv.addEventListener("mouseleave", () => { mouse = null; });
 cv.addEventListener("wheel", e => {
   e.preventDefault();
+  const d = e.deltaY || e.deltaX;   // Shift + wheel scrolls x in some browsers
+  if (shapeMode && e.shiftKey) { $("frot").value = (+$("frot").value + (d < 0 ? 15 : -15)) % 360; return; }
+  if (shapeMode && e.ctrlKey) { $("fr").value = Math.max(0.05, +$("fr").value * (d < 0 ? 1.1 : 1 / 1.1)).toFixed(3); return; }
   const [mx, my] = toM(...at(e)), k = Math.exp(-e.deltaY * 0.0015);
   view.s = Math.min(Math.max(view.s * k, 20), 5000);
   const [nx, ny] = toM(...at(e));
