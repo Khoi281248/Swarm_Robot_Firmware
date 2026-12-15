@@ -12,3 +12,6 @@ Thumbs.db
 openocd.cfg
 
 .claude/
+
+# flash_robot.sh --backup
+backups/

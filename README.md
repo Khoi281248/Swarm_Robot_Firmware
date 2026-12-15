@@ -50,6 +50,18 @@ gh repo clone Khoi281248/Swarm_Robot_Firmware
 
 > Mở **thư mục con** (`stm32/` hoặc `esp32/`) trong IDE, không mở thư mục gốc. Mỗi firmware có hệ build riêng.
 
+### Build và nạp cả robot bằng một lệnh
+
+Cắm ST-Link vào J3 và cáp USB-C của **một** robot, rồi chạy ở thư mục gốc:
+
+```bash
+./flash_robot.sh              # build STM32 (preset Debug) và ESP32, nạp cả hai chip
+./flash_robot.sh --no-build   # robot tiếp theo: nạp lại bản vừa build
+./flash_robot.sh --help       # chỉ nạp stm / esp, sao lưu flash cũ (--backup), xem log ESP32
+```
+
+Cần `st-flash` (gói stlink), `arm-none-eabi-gcc`, ESP-IDF v6.1 và file `esp32/sdkconfig.local` (SSID, mật khẩu router, IP server; không commit). Script in ra MAC của ESP32, chính là tên robot trên server (`/robot/<mac>`).
+
 ## Phiên bản công cụ (cả nhóm dùng giống nhau)
 
 | Công cụ | Phiên bản |
